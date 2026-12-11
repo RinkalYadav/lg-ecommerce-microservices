@@ -26,6 +26,11 @@ import com.lg.ecommerce.user.dto.UserLoginResponse;
 import com.lg.ecommerce.user.exception.InvalidCredentialsException;
 
 import java.util.Optional;
+import com.lg.ecommerce.user.security.CustomUserDetailsService;
+
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 @ExtendWith(MockitoExtension.class)
 class UserServiceImplTest {
 
@@ -41,9 +46,23 @@ class UserServiceImplTest {
 
         passwordEncoder = new BCryptPasswordEncoder();
 
+        CustomUserDetailsService userDetailsService =
+                new CustomUserDetailsService(userRepository);
+
+        DaoAuthenticationProvider authenticationProvider =
+                new DaoAuthenticationProvider(userDetailsService);
+
+        authenticationProvider.setPasswordEncoder(
+                passwordEncoder
+        );
+
+        AuthenticationManager authenticationManager =
+                new ProviderManager(authenticationProvider);
+
         userService = new UserServiceImpl(
                 userRepository,
-                passwordEncoder
+                passwordEncoder,
+                authenticationManager
         );
     }
 
