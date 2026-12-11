@@ -21,7 +21,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import com.lg.ecommerce.user.dto.UserLoginRequest;
+import com.lg.ecommerce.user.dto.UserLoginResponse;
+import com.lg.ecommerce.user.exception.InvalidCredentialsException;
 
+import java.util.Optional;
 @ExtendWith(MockitoExtension.class)
 class UserServiceImplTest {
 
@@ -56,6 +60,38 @@ class UserServiceImplTest {
 
         return request;
     }
+
+
+    private UserLoginRequest createLoginRequest(
+            String email,
+            String password) {
+
+        UserLoginRequest request = new UserLoginRequest();
+
+        request.setEmail(email);
+        request.setPassword(password);
+
+        return request;
+    }
+
+    private User createRegisteredUser(
+            UserRole role,
+            boolean enabled) {
+
+        User user = new User();
+
+        user.setEmail("rahul@example.com");
+
+        user.setPassword(
+                passwordEncoder.encode("SecurePass@123")
+        );
+
+        user.setRole(role);
+        user.setEnabled(enabled);
+
+        return user;
+    }
+
 
     @Test
     void shouldRegisterCustomerSuccessfully() {
@@ -161,4 +197,160 @@ class UserServiceImplTest {
         verify(userRepository, never())
                 .save(any(User.class));
     }
+
+
+    @Test
+    void shouldLoginCustomerSuccessfully() {
+
+        User user = createRegisteredUser(
+                UserRole.CUSTOMER, true
+        );
+
+        when(userRepository.findByEmail("rahul@example.com"))
+                .thenReturn(Optional.of(user));
+
+        UserLoginResponse response = userService.loginUser(
+                createLoginRequest(
+                        "rahul@example.com",
+                        "SecurePass@123"
+                )
+        );
+
+        assertEquals("Login successful", response.getMessage());
+        assertEquals("rahul@example.com", response.getEmail());
+        assertEquals("CUSTOMER", response.getRole());
+
+        verify(userRepository).findByEmail("rahul@example.com");
+        verifyNoMoreInteractions(userRepository);
+    }
+
+    @Test
+    void shouldLoginSellerSuccessfully() {
+
+        User user = createRegisteredUser(
+                UserRole.SELLER, true
+        );
+
+        when(userRepository.findByEmail("rahul@example.com"))
+                .thenReturn(Optional.of(user));
+
+        UserLoginResponse response = userService.loginUser(
+                createLoginRequest(
+                        "rahul@example.com",
+                        "SecurePass@123"
+                )
+        );
+
+        assertEquals("SELLER", response.getRole());
+
+        verify(userRepository).findByEmail("rahul@example.com");
+        verifyNoMoreInteractions(userRepository);
+    }
+
+    @Test
+    void shouldRejectIncorrectPassword() {
+
+        User user = createRegisteredUser(
+                UserRole.CUSTOMER, true
+        );
+
+        when(userRepository.findByEmail("rahul@example.com"))
+                .thenReturn(Optional.of(user));
+
+        InvalidCredentialsException exception = assertThrows(
+                InvalidCredentialsException.class,
+                () -> userService.loginUser(
+                        createLoginRequest(
+                                "rahul@example.com",
+                                "WrongPassword@123"
+                        )
+                )
+        );
+
+        assertEquals(
+                "Invalid email or password",
+                exception.getMessage()
+        );
+
+        verify(userRepository).findByEmail("rahul@example.com");
+        verifyNoMoreInteractions(userRepository);
+    }
+
+    @Test
+    void shouldRejectUnregisteredEmail() {
+
+        when(userRepository.findByEmail("unknown@example.com"))
+                .thenReturn(Optional.empty());
+
+        InvalidCredentialsException exception = assertThrows(
+                InvalidCredentialsException.class,
+                () -> userService.loginUser(
+                        createLoginRequest(
+                                "unknown@example.com",
+                                "SecurePass@123"
+                        )
+                )
+        );
+
+        assertEquals(
+                "Invalid email or password",
+                exception.getMessage()
+        );
+
+        verify(userRepository).findByEmail("unknown@example.com");
+        verifyNoMoreInteractions(userRepository);
+    }
+
+    @Test
+    void shouldRejectDisabledAccount() {
+
+        User user = createRegisteredUser(
+                UserRole.CUSTOMER, false
+        );
+
+        when(userRepository.findByEmail("rahul@example.com"))
+                .thenReturn(Optional.of(user));
+
+        InvalidCredentialsException exception = assertThrows(
+                InvalidCredentialsException.class,
+                () -> userService.loginUser(
+                        createLoginRequest(
+                                "rahul@example.com",
+                                "SecurePass@123"
+                        )
+                )
+        );
+
+        assertEquals(
+                "Invalid email or password",
+                exception.getMessage()
+        );
+
+        verify(userRepository).findByEmail("rahul@example.com");
+        verifyNoMoreInteractions(userRepository);
+    }
+
+    @Test
+    void shouldNormalizeEmailBeforeLogin() {
+
+        User user = createRegisteredUser(
+                UserRole.CUSTOMER, true
+        );
+
+        when(userRepository.findByEmail("rahul@example.com"))
+                .thenReturn(Optional.of(user));
+
+        UserLoginResponse response = userService.loginUser(
+                createLoginRequest(
+                        " RAHUL@EXAMPLE.COM ",
+                        "SecurePass@123"
+                )
+        );
+
+        assertEquals("rahul@example.com", response.getEmail());
+
+        verify(userRepository).findByEmail("rahul@example.com");
+        verifyNoMoreInteractions(userRepository);
+    }
+
 }

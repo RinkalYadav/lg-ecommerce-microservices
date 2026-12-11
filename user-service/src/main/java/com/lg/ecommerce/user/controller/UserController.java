@@ -4,6 +4,8 @@ package com.lg.ecommerce.user.controller;
 import com.lg.ecommerce.user.dto.UserRegistrationRequest;
 import com.lg.ecommerce.user.dto.UserRegistrationResponse;
 import com.lg.ecommerce.user.service.UserService;
+import com.lg.ecommerce.user.dto.UserLoginRequest;
+import com.lg.ecommerce.user.dto.UserLoginResponse;
 
 import jakarta.validation.Valid;
 
@@ -42,4 +44,16 @@ public class UserController {
                 .status(HttpStatus.CREATED)
                 .body(response);
     }
+
+
+    @PostMapping("/login")
+    public ResponseEntity<UserLoginResponse> loginUser(
+            @Valid @RequestBody UserLoginRequest request) {
+
+        UserLoginResponse response =
+                userService.loginUser(request);
+
+        return ResponseEntity.ok(response);
+    }
+
 }
