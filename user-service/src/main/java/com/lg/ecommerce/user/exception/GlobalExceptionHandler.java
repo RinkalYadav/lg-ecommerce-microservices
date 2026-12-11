@@ -65,4 +65,18 @@ public class GlobalExceptionHandler {
                         "Invalid or malformed request body"
                 ));
     }
+
+
+    @ExceptionHandler(InvalidCredentialsException.class)
+    public ResponseEntity<Map<String, String>> handleInvalidCredentials(
+            InvalidCredentialsException ex) {
+
+        return ResponseEntity
+                .status(HttpStatus.UNAUTHORIZED)
+                .body(Map.of(
+                        "message",
+                        "Invalid email or password"
+                ));
+    }
+
 }
