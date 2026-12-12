@@ -1,3 +1,4 @@
+
 package com.lg.ecommerce.user.config;
 
 import com.lg.ecommerce.user.security.CustomUserDetailsService;
@@ -14,6 +15,7 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -26,6 +28,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 public class SecurityConfig {
 
     @Bean
@@ -34,9 +37,7 @@ public class SecurityConfig {
             PasswordEncoder passwordEncoder) {
 
         DaoAuthenticationProvider provider =
-                new DaoAuthenticationProvider(
-                        userDetailsService
-                );
+                new DaoAuthenticationProvider(userDetailsService);
 
         provider.setPasswordEncoder(passwordEncoder);
 
@@ -47,9 +48,7 @@ public class SecurityConfig {
     public AuthenticationManager authenticationManager(
             DaoAuthenticationProvider authenticationProvider) {
 
-        return new ProviderManager(
-                authenticationProvider
-        );
+        return new ProviderManager(authenticationProvider);
     }
 
     @Bean
@@ -104,6 +103,20 @@ public class SecurityConfig {
                                 "/actuator/health/liveness",
                                 "/actuator/health/readiness"
                         ).permitAll()
+
+                        // LG-117: Role-based authorization
+
+                        .requestMatchers(
+                                "/api/customers/**"
+                        ).hasRole("CUSTOMER")
+
+                        .requestMatchers(
+                                "/api/sellers/**"
+                        ).hasRole("SELLER")
+
+                        .requestMatchers(
+                                "/api/admin/**"
+                        ).hasRole("ADMIN")
 
                         .anyRequest().authenticated()
                 )
