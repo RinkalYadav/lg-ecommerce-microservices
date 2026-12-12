@@ -12,6 +12,7 @@ import com.lg.ecommerce.user.exception.DuplicateEmailException;
 import com.lg.ecommerce.user.exception.InvalidCredentialsException;
 
 import com.lg.ecommerce.user.repository.UserRepository;
+import com.lg.ecommerce.user.security.JwtService;
 
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -32,17 +33,23 @@ import java.util.Locale;
 public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
+
     private final PasswordEncoder passwordEncoder;
+
     private final AuthenticationManager authenticationManager;
+
+    private final JwtService jwtService;
 
     public UserServiceImpl(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
-            AuthenticationManager authenticationManager) {
+            AuthenticationManager authenticationManager,
+            JwtService jwtService) {
 
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.authenticationManager = authenticationManager;
+        this.jwtService = jwtService;
     }
 
     // User Registration
@@ -54,6 +61,7 @@ public class UserServiceImpl implements UserService {
         UserRole role = UserRole.valueOf(request.getRole());
 
         if (role == UserRole.ADMIN) {
+
             throw new IllegalArgumentException(
                     "ADMIN registration is not allowed"
             );
@@ -64,6 +72,7 @@ public class UserServiceImpl implements UserService {
                 .toLowerCase(Locale.ROOT);
 
         if (userRepository.existsByEmail(email)) {
+
             throw new DuplicateEmailException(
                     "Email is already registered"
             );
@@ -115,7 +124,7 @@ public class UserServiceImpl implements UserService {
 
         } catch (BadCredentialsException
                  | AccountStatusException
-                 | UsernameNotFoundException ex) {
+                 | UsernameNotFoundException exception) {
 
             throw new InvalidCredentialsException(
                     "Invalid email or password"
@@ -128,8 +137,10 @@ public class UserServiceImpl implements UserService {
         String role = userDetails.getAuthorities()
                 .stream()
                 .map(authority -> authority.getAuthority())
-                .filter(authority -> authority.startsWith("ROLE_"))
-                .map(authority -> authority.substring(5))
+                .filter(authority ->
+                        authority.startsWith("ROLE_"))
+                .map(authority ->
+                        authority.substring(5))
                 .findFirst()
                 .orElseThrow(() ->
                         new IllegalStateException(
@@ -137,10 +148,18 @@ public class UserServiceImpl implements UserService {
                         )
                 );
 
+        String accessToken = jwtService.generateToken(
+                userDetails.getUsername(),
+                role
+        );
+
         return new UserLoginResponse(
                 "Login successful",
                 userDetails.getUsername(),
-                role
+                role,
+                accessToken,
+                "Bearer",
+                jwtService.getExpirationInSeconds()
         );
     }
 }

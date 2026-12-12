@@ -31,6 +31,8 @@ import com.lg.ecommerce.user.security.CustomUserDetailsService;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import com.lg.ecommerce.user.security.JwtService;
+import io.jsonwebtoken.Claims;
 @ExtendWith(MockitoExtension.class)
 class UserServiceImplTest {
 
@@ -40,6 +42,7 @@ class UserServiceImplTest {
     private PasswordEncoder passwordEncoder;
 
     private UserServiceImpl userService;
+    private JwtService jwtService;
 
     @BeforeEach
     void setUp() {
@@ -59,10 +62,17 @@ class UserServiceImplTest {
         AuthenticationManager authenticationManager =
                 new ProviderManager(authenticationProvider);
 
+        jwtService = new JwtService(
+                "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+                900000,
+                "lg-ecommerce-user-service"
+        );
+
         userService = new UserServiceImpl(
                 userRepository,
                 passwordEncoder,
-                authenticationManager
+                authenticationManager,
+                jwtService
         );
     }
 
@@ -239,6 +249,26 @@ class UserServiceImplTest {
         assertEquals("rahul@example.com", response.getEmail());
         assertEquals("CUSTOMER", response.getRole());
 
+        assertNotNull(response.getAccessToken());
+
+        assertEquals("Bearer", response.getTokenType());
+
+        assertEquals(900L, response.getExpiresIn());
+
+        Claims claims = jwtService.validateToken(
+                response.getAccessToken()
+        );
+
+        assertEquals(
+                "rahul@example.com",
+                claims.getSubject()
+        );
+
+        assertEquals(
+                "CUSTOMER",
+                claims.get("role", String.class)
+        );
+
         verify(userRepository).findByEmail("rahul@example.com");
         verifyNoMoreInteractions(userRepository);
     }
@@ -261,6 +291,21 @@ class UserServiceImplTest {
         );
 
         assertEquals("SELLER", response.getRole());
+
+        assertNotNull(response.getAccessToken());
+
+        assertEquals("Bearer", response.getTokenType());
+
+        assertEquals(900L, response.getExpiresIn());
+
+        Claims claims = jwtService.validateToken(
+                response.getAccessToken()
+        );
+
+        assertEquals(
+                "SELLER",
+                claims.get("role", String.class)
+        );
 
         verify(userRepository).findByEmail("rahul@example.com");
         verifyNoMoreInteractions(userRepository);
