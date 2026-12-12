@@ -127,6 +127,11 @@ class UserLoginIntegrationTest {
                 .andExpect(jsonPath("$.email").value(EMAIL))
                 .andExpect(jsonPath("$.role").value("CUSTOMER"))
                 .andExpect(jsonPath("$.password").doesNotExist())
+                .andExpect(jsonPath("$.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.expiresIn").value(900))
+                .andExpect(jsonPath("$.secret").doesNotExist())
                 .andExpect(jsonPath("$.passwordHash").doesNotExist());
     }
 
@@ -141,7 +146,12 @@ class UserLoginIntegrationTest {
                         .content(createRequest(EMAIL, PASSWORD)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("SELLER"))
-                .andExpect(jsonPath("$.password").doesNotExist());
+                .andExpect(jsonPath("$.password").doesNotExist())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.expiresIn").value(900))
+                .andExpect(jsonPath("$.secret").doesNotExist())
+                .andExpect(jsonPath("$.passwordHash").doesNotExist());
     }
 
     @Test
@@ -158,7 +168,10 @@ class UserLoginIntegrationTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().json("""
                         {"message":"Invalid email or password"}
-                        """));
+                        """))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.tokenType").doesNotExist())
+                .andExpect(jsonPath("$.expiresIn").doesNotExist());
     }
 
     @Test
@@ -173,7 +186,10 @@ class UserLoginIntegrationTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().json("""
                         {"message":"Invalid email or password"}
-                        """));
+                        """))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.tokenType").doesNotExist())
+                .andExpect(jsonPath("$.expiresIn").doesNotExist());
     }
 
     @Test
@@ -188,7 +204,10 @@ class UserLoginIntegrationTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().json("""
                         {"message":"Invalid email or password"}
-                        """));
+                        """))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.tokenType").doesNotExist())
+                .andExpect(jsonPath("$.expiresIn").doesNotExist());
     }
 
     @Test

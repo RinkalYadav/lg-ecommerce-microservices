@@ -1,6 +1,8 @@
 package com.lg.ecommerce.user.config;
 
 import com.lg.ecommerce.user.security.CustomUserDetailsService;
+import com.lg.ecommerce.user.security.JwtAuthenticationFilter;
+import com.lg.ecommerce.user.security.JwtService;
 import com.lg.ecommerce.user.security.RestAccessDeniedHandler;
 import com.lg.ecommerce.user.security.RestAuthenticationEntryPoint;
 
@@ -18,7 +20,9 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
+
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 @Configuration
 @EnableWebSecurity
@@ -52,16 +56,27 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             AuthenticationManager authenticationManager,
+            JwtService jwtService,
+            CustomUserDetailsService userDetailsService,
             RestAuthenticationEntryPoint authenticationEntryPoint,
             RestAccessDeniedHandler accessDeniedHandler)
             throws Exception {
 
+        JwtAuthenticationFilter jwtAuthenticationFilter =
+                new JwtAuthenticationFilter(
+                        jwtService,
+                        userDetailsService,
+                        authenticationEntryPoint
+                );
+
         http
-                // Temporary local REST API configuration.
-                // Reassess CSRF before browser-based deployment.
+                // Authorization-header-based Bearer authentication.
+                // Reassess CSRF if cookie authentication is introduced.
                 .csrf(AbstractHttpConfigurer::disable)
 
                 .formLogin(AbstractHttpConfigurer::disable)
+
+                .httpBasic(AbstractHttpConfigurer::disable)
 
                 .logout(AbstractHttpConfigurer::disable)
 
@@ -103,10 +118,9 @@ public class SecurityConfig {
                                 )
                 )
 
-                .httpBasic(basic ->
-                        basic.authenticationEntryPoint(
-                                authenticationEntryPoint
-                        )
+                .addFilterBefore(
+                        jwtAuthenticationFilter,
+                        UsernamePasswordAuthenticationFilter.class
                 );
 
         return http.build();
