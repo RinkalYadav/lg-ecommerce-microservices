@@ -4,11 +4,23 @@ import com.lg.ecommerce.user.dto.UserRegistrationRequest;
 import com.lg.ecommerce.user.dto.UserRegistrationResponse;
 import com.lg.ecommerce.user.dto.UserLoginRequest;
 import com.lg.ecommerce.user.dto.UserLoginResponse;
+
 import com.lg.ecommerce.user.entity.User;
 import com.lg.ecommerce.user.entity.UserRole;
+
 import com.lg.ecommerce.user.exception.DuplicateEmailException;
 import com.lg.ecommerce.user.exception.InvalidCredentialsException;
+
 import com.lg.ecommerce.user.repository.UserRepository;
+
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.AccountStatusException;
+
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -21,16 +33,16 @@ public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
-    private final String dummyPasswordHash;
+    private final AuthenticationManager authenticationManager;
 
     public UserServiceImpl(
             UserRepository userRepository,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            AuthenticationManager authenticationManager) {
 
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
-        this.dummyPasswordHash =
-                passwordEncoder.encode("dummy-password");
+        this.authenticationManager = authenticationManager;
     }
 
     // User Registration
@@ -89,32 +101,46 @@ public class UserServiceImpl implements UserService {
                 .trim()
                 .toLowerCase(Locale.ROOT);
 
-        User user = userRepository
-                .findByEmail(email)
-                .orElse(null);
+        Authentication authentication;
 
-        String storedPasswordHash = user == null
-                ? dummyPasswordHash
-                : user.getPassword();
+        try {
 
-        boolean passwordMatches = passwordEncoder.matches(
-                request.getPassword(),
-                storedPasswordHash
-        );
+            authentication = authenticationManager.authenticate(
+                    UsernamePasswordAuthenticationToken
+                            .unauthenticated(
+                                    email,
+                                    request.getPassword()
+                            )
+            );
 
-        if (user == null
-                || !passwordMatches
-                || !user.isEnabled()) {
+        } catch (BadCredentialsException
+                 | AccountStatusException
+                 | UsernameNotFoundException ex) {
 
             throw new InvalidCredentialsException(
                     "Invalid email or password"
             );
         }
 
+        UserDetails userDetails =
+                (UserDetails) authentication.getPrincipal();
+
+        String role = userDetails.getAuthorities()
+                .stream()
+                .map(authority -> authority.getAuthority())
+                .filter(authority -> authority.startsWith("ROLE_"))
+                .map(authority -> authority.substring(5))
+                .findFirst()
+                .orElseThrow(() ->
+                        new IllegalStateException(
+                                "User role is missing"
+                        )
+                );
+
         return new UserLoginResponse(
                 "Login successful",
-                user.getEmail(),
-                user.getRole().name()
+                userDetails.getUsername(),
+                role
         );
     }
 }
