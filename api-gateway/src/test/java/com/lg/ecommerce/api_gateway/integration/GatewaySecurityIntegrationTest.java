@@ -62,6 +62,8 @@ class GatewaySecurityIntegrationTest {
     static void registerMockService(DynamicPropertyRegistry registry) {
         registry.add("jwt.secret", () -> JwtTestTokens.SECRET);
         registry.add("jwt.issuer", () -> JwtTestTokens.ISSUER);
+        registry.add("spring.cloud.discovery.client.simple.instances.cart-service[0].uri",
+                () -> "http://127.0.0.1:" + DOWNSTREAM.getAddress().getPort());
         registry.add("spring.cloud.discovery.client.simple.instances.inventory-service[0].uri",
                 () -> "http://127.0.0.1:" + DOWNSTREAM.getAddress().getPort());
         // Test the real lb://user-service route, without a live Eureka server.
@@ -110,6 +112,43 @@ class GatewaySecurityIntegrationTest {
     @Test
     void inventoryRejectsInvalidJwt() throws Exception {
         assertUnauthorized(send("GET","/api/inventory/admin",null,"Authorization","Bearer "+JwtTestTokens.tampered()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"/api/cart","/api/cart/total","/api/cart/items/9"})
+    void cartRoutesRequireAuthentication(String path) throws Exception {
+        assertUnauthorized(send("GET",path,null));
+    }
+
+    @Test
+    void cartRejectsInvalidJwt() throws Exception {
+        assertUnauthorized(send("POST","/api/cart/items","{}","Authorization","Bearer "+JwtTestTokens.tampered()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"/api/cart","/api/cart/total","/api/cart/test"})
+    void cartRoutesForwardOriginalCustomerToken(String path) throws Exception {
+        String bearer="Bearer "+JwtTestTokens.role("CUSTOMER");
+        var r=send("GET",path,null,"Authorization",bearer,"X-User-Id","999","X-User-Email","spoof@example.test","X-User-Role","ADMIN");
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(DOWNSTREAM_REQUESTS.get()).isEqualTo(1);
+        assertThat(LAST_REQUEST.get().path()).isEqualTo(path);
+        assertThat(LAST_REQUEST.get().authorization()).isEqualTo(bearer);
+        assertIdentityHeadersAbsent();
+    }
+
+    @Test
+    void cartMutationRoutePreservesBodyAndBearer() throws Exception {
+        String bearer="Bearer "+JwtTestTokens.role("CUSTOMER");
+        String body="""
+            {"productId":101,"quantity":2}
+            """;
+        var r=send("POST","/api/cart/items",body,"Authorization",bearer,"Idempotency-Key","cart-test-key");
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(LAST_REQUEST.get().path()).isEqualTo("/api/cart/items");
+        assertThat(LAST_REQUEST.get().method()).isEqualTo("POST");
+        assertThat(LAST_REQUEST.get().body()).isEqualTo(body);
+        assertThat(LAST_REQUEST.get().authorization()).isEqualTo(bearer);
     }
 
     @BeforeEach
