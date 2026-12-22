@@ -33,7 +33,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         // Catalog endpoints are deliberately anonymous even when a stale token
         // is sent (same public endpoint convention as LG-118).
-        return publicEndpoints.matches(request);
+        return publicEndpoints.matches(request) || InventoryMetadataAuthentication.PATH.matches(request);
     }
 
     @Override

@@ -54,6 +54,8 @@ class CatalogIntegrationTest {
                 () -> Base64.getEncoder().encodeToString(KEY));
 
         registry.add("jwt.issuer", () -> ISSUER);
+        registry.add("inventory.metadata.secret", () -> "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8=");
+        registry.add("inventory.metadata.issuer", () -> "lg-ecommerce-internal");
 
         registry.add(
                 "spring.cloud.discovery.client.simple.instances.user-service[0].uri",
@@ -146,6 +148,29 @@ class CatalogIntegrationTest {
     private long product(long category, String owner, String name, String sku, String brand, String price) throws Exception {
         return id(mvc.perform(auth(post(PRODUCTS), owner).contentType(MediaType.APPLICATION_JSON)
                 .content(productJson(category,name,sku,brand,price))).andExpect(status().isCreated()).andReturn());
+    }
+
+    private String metadataToken(String subject,String audience,String scope) {
+        byte[] serviceKey=Base64.getDecoder().decode("YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8=");
+        return "Bearer "+Jwts.builder().issuer("lg-ecommerce-internal").subject(subject)
+                .audience().add(audience).and().claim("scope",scope)
+                .issuedAt(Date.from(Instant.now().minusSeconds(1))).expiration(Date.from(Instant.now().plusSeconds(60)))
+                .signWith(new SecretKeySpec(serviceKey,"HmacSHA256"),Jwts.SIG.HS256).compact();
+    }
+
+    @Test void inventoryMetadataRequiresTrustedCredentials() throws Exception {
+        long cat=category("Inventory metadata");
+        long id=product(cat,seller,"Television","META-1","LG","100.00");
+        String path=PRODUCTS+"/internal/"+id+"/inventory-metadata";
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(auth(get(path),seller)).andExpect(status().isUnauthorized());
+        mvc.perform(auth(get(path),metadataToken("inventory-service","inventory-service","product:inventory-metadata"))).andExpect(status().isUnauthorized());
+        mvc.perform(auth(get(path),metadataToken("inventory-service","product-service","other"))).andExpect(status().isUnauthorized());
+        String trusted=metadataToken("inventory-service","product-service","product:inventory-metadata");
+        mvc.perform(auth(get(path),trusted)).andExpect(status().isOk()).andExpect(jsonPath("$.productId").value(id))
+            .andExpect(jsonPath("$.sellerId").value(2)).andExpect(jsonPath("$.categoryActive").value(true));
+        mvc.perform(auth(get(PRODUCTS+"/test"),trusted)).andExpect(status().isUnauthorized());
+        mvc.perform(auth(get(PRODUCTS+"/internal/999999/inventory-metadata"),trusted)).andExpect(status().isNotFound());
     }
 
     @Test void healthAndSwagger() throws Exception {

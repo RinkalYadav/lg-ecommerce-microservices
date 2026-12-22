@@ -34,7 +34,10 @@ public class SecurityConfig {
             JwtValidationService jwt, CurrentAccountClient accounts,
             RestAuthenticationEntryPoint entryPoint, RestAccessDeniedHandler denied,
             @Value("${springdoc.api-docs.enabled:false}") boolean docs,
-            @Value("${springdoc.swagger-ui.enabled:false}") boolean ui) throws Exception {
+            @Value("${springdoc.swagger-ui.enabled:false}") boolean ui,
+            @Value("${inventory.metadata.secret:}") String metadataSecret,
+            @Value("${inventory.metadata.issuer:lg-ecommerce-internal}") String metadataIssuer,
+            @Value("${jwt.secret}") String userSecret) throws Exception {
 
         var p = PathPatternRequestMatcher.withDefaults();
         List<RequestMatcher> publicPaths = new ArrayList<>(List.of(
@@ -71,6 +74,8 @@ public class SecurityConfig {
                 .authenticationManager(manager)
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers(InventoryMetadataAuthentication.PATH).hasAuthority("product:inventory-metadata")
+                        .requestMatchers("/api/products/internal/**").denyAll()
                         .requestMatchers(publicEndpoints).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/products/test", "/actuator/info").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/products/my-products").hasRole("SELLER")
@@ -84,7 +89,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/categories/{id}").hasRole("ADMIN")
                         .anyRequest().denyAll())
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint).accessDeniedHandler(denied))
-                .addFilterBefore(filter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(filter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(new InventoryMetadataAuthentication(metadataSecret, metadataIssuer, userSecret), JwtAuthenticationFilter.class);
         return http.build();
     }
 }

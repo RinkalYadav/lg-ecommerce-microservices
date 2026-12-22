@@ -1,0 +1,4 @@
+# Sprint 5 — Inventory Service (LG-127–LG-134)
+This folder is the new independent Maven module. Extract it into your existing Sprint 4 microservices repository. Do not overwrite your existing Product, User, Gateway, Config or Eureka services.
+Start with [SPRINT_5_SETUP_GUIDE.md](docs/SPRINT_5_SETUP_GUIDE.md). The exact minimal cross-service patch is in docs/integration/sprint5-existing-services.patch. The centralized inventory-service.properties is under docs/integration/config-repository/. Postman is optional.
+**Verification status:** Source syntax parsed under Java 17 language rules; patch checked against the supplied baseline. A fresh Maven compile, tests and local MySQL/runtime checks have NOT been executed in this environment. Treat the module as a source implementation candidate until these checks pass.

@@ -62,6 +62,8 @@ class GatewaySecurityIntegrationTest {
     static void registerMockService(DynamicPropertyRegistry registry) {
         registry.add("jwt.secret", () -> JwtTestTokens.SECRET);
         registry.add("jwt.issuer", () -> JwtTestTokens.ISSUER);
+        registry.add("spring.cloud.discovery.client.simple.instances.inventory-service[0].uri",
+                () -> "http://127.0.0.1:" + DOWNSTREAM.getAddress().getPort());
         // Test the real lb://user-service route, without a live Eureka server.
         registry.add(
                 "spring.cloud.discovery.client.simple.instances.user-service[0].uri",
@@ -71,6 +73,43 @@ class GatewaySecurityIntegrationTest {
                 () -> "http://127.0.0.1:" +
                         DOWNSTREAM.getAddress().getPort()
         );
+    }
+
+    @Test
+    void inventoryAvailabilityPublic() throws Exception {
+        var r=send("GET","/api/inventory/101/availability?quantity=2",null);
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(DOWNSTREAM_REQUESTS.get()).isEqualTo(1);
+        assertThat(LAST_REQUEST.get().path()).isEqualTo("/api/inventory/101/availability?quantity=2");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"/api/inventory","/api/inventory/101/stock/add","/api/inventory/101/stock/remove","/api/inventory/my-inventory","/api/inventory/admin"})
+    void inventoryProtectedWithoutToken(String path) throws Exception {
+        assertUnauthorized(send(path.equals("/api/inventory")||path.contains("/stock/")?"POST":"GET",path,path.equals("/api/inventory")||path.contains("/stock/")?"{}":null));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"/api/inventory/internal/reservations","/api/products/internal/101/inventory-metadata"})
+    void inventoryInternalRoutesBlocked(String path) throws Exception {
+        String method=path.contains("/reservations")?"POST":"GET";
+        var r=send(method,path,method.equals("POST")?"{}":null,"Authorization","Bearer "+JwtTestTokens.valid());
+        assertThat(r.statusCode()).isEqualTo(403);
+        assertThat(DOWNSTREAM_REQUESTS.get()).isZero();
+    }
+
+    @Test
+    void inventoryForwardsBearerAndSanitizesIdentity() throws Exception {
+        String bearer="Bearer "+JwtTestTokens.valid();
+        var r=send("GET","/api/inventory/my-inventory",null,"Authorization",bearer,"X-User-Id","999","X-User-Role","ADMIN");
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(LAST_REQUEST.get().authorization()).isEqualTo(bearer);
+        assertIdentityHeadersAbsent();
+    }
+
+    @Test
+    void inventoryRejectsInvalidJwt() throws Exception {
+        assertUnauthorized(send("GET","/api/inventory/admin",null,"Authorization","Bearer "+JwtTestTokens.tampered()));
     }
 
     @BeforeEach

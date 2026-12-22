@@ -1,0 +1,7 @@
+# Merge this job into the existing Prometheus scrape_configs list; do not replace the file.
+- job_name: inventory-service
+  metrics_path: /actuator/prometheus
+  static_configs:
+    - targets: ['localhost:8083']
+# Assumes Prometheus runs on the same machine. Container/remote scraping needs TLS/auth or
+# an explicitly secured management network; not an unrestricted public endpoint.
