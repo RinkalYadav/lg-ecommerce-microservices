@@ -54,7 +54,12 @@ public class SecurityConfig {
                 paths.matcher(HttpMethod.POST, "/api/users/login"),
                 paths.matcher(HttpMethod.GET, "/actuator/health"),
                 paths.matcher(HttpMethod.GET, "/actuator/health/liveness"),
-                paths.matcher(HttpMethod.GET, "/actuator/health/readiness"));
+                paths.matcher(HttpMethod.GET, "/actuator/health/readiness"),
+                paths.matcher(HttpMethod.GET, "/api/products"),
+                paths.matcher(HttpMethod.GET, "/api/products/search"),
+                paths.matcher(HttpMethod.GET, "/api/products/{id:[0-9]+}"),
+                paths.matcher(HttpMethod.GET, "/api/categories"),
+                paths.matcher(HttpMethod.GET, "/api/categories/{id:[0-9]+}"));
 
         JwtAuthenticationFilter jwtFilter =
                 new JwtAuthenticationFilter(jwtValidationService,
