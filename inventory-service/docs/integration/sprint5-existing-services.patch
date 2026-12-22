@@ -1,0 +1,281 @@
+diff --git a/api-gateway/src/main/java/com/lg/ecommerce/api_gateway/config/SecurityConfig.java b/api-gateway/src/main/java/com/lg/ecommerce/api_gateway/config/SecurityConfig.java
+index b6dc009..7d882b6 100644
+--- a/api-gateway/src/main/java/com/lg/ecommerce/api_gateway/config/SecurityConfig.java
++++ b/api-gateway/src/main/java/com/lg/ecommerce/api_gateway/config/SecurityConfig.java
+@@ -59,7 +59,8 @@ public class SecurityConfig {
+                 paths.matcher(HttpMethod.GET, "/api/products/search"),
+                 paths.matcher(HttpMethod.GET, "/api/products/{id:[0-9]+}"),
+                 paths.matcher(HttpMethod.GET, "/api/categories"),
+-                paths.matcher(HttpMethod.GET, "/api/categories/{id:[0-9]+}"));
++                paths.matcher(HttpMethod.GET, "/api/categories/{id:[0-9]+}"),
++                paths.matcher(HttpMethod.GET, "/api/inventory/{id:[0-9]+}/availability"));
+ 
+         JwtAuthenticationFilter jwtFilter =
+                 new JwtAuthenticationFilter(jwtValidationService,
+@@ -79,6 +80,8 @@ public class SecurityConfig {
+                         // Permit only internal error dispatches so a gateway
+                         // failure remains a 5xx, not a misleading 401.
+                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
++                        .requestMatchers("/api/inventory/internal", "/api/inventory/internal/**",
++                                "/api/products/internal", "/api/products/internal/**").denyAll()
+                         .requestMatchers(publicEndpoints).permitAll()
+ 
+ // Prevent external access to internal Eureka routes
+diff --git a/api-gateway/src/main/resources/application.properties b/api-gateway/src/main/resources/application.properties
+index a0a4e69..238271d 100644
+--- a/api-gateway/src/main/resources/application.properties
++++ b/api-gateway/src/main/resources/application.properties
+@@ -59,4 +59,8 @@ spring.cloud.loadbalancer.retry.enabled=false
+ # LG-119: Product Service Route
+ spring.cloud.gateway.server.webmvc.routes[2].id=product-service
+ spring.cloud.gateway.server.webmvc.routes[2].uri=lb://product-service
+-spring.cloud.gateway.server.webmvc.routes[2].predicates[0]=Path=/api/products,/api/products/**,/api/categories,/api/categories/**
+\ No newline at end of file
++spring.cloud.gateway.server.webmvc.routes[2].predicates[0]=Path=/api/products,/api/products/**,/api/categories,/api/categories/**
++# Sprint 5: Inventory Service route
++spring.cloud.gateway.server.webmvc.routes[3].id=inventory-service
++spring.cloud.gateway.server.webmvc.routes[3].uri=lb://inventory-service
++spring.cloud.gateway.server.webmvc.routes[3].predicates[0]=Path=/api/inventory,/api/inventory/**
+diff --git a/api-gateway/src/test/java/com/lg/ecommerce/api_gateway/integration/GatewaySecurityIntegrationTest.java b/api-gateway/src/test/java/com/lg/ecommerce/api_gateway/integration/GatewaySecurityIntegrationTest.java
+index 98cdc79..a0ece3e 100644
+--- a/api-gateway/src/test/java/com/lg/ecommerce/api_gateway/integration/GatewaySecurityIntegrationTest.java
++++ b/api-gateway/src/test/java/com/lg/ecommerce/api_gateway/integration/GatewaySecurityIntegrationTest.java
+@@ -62,6 +62,8 @@ class GatewaySecurityIntegrationTest {
+     static void registerMockService(DynamicPropertyRegistry registry) {
+         registry.add("jwt.secret", () -> JwtTestTokens.SECRET);
+         registry.add("jwt.issuer", () -> JwtTestTokens.ISSUER);
++        registry.add("spring.cloud.discovery.client.simple.instances.inventory-service[0].uri",
++                () -> "http://127.0.0.1:" + DOWNSTREAM.getAddress().getPort());
+         // Test the real lb://user-service route, without a live Eureka server.
+         registry.add(
+                 "spring.cloud.discovery.client.simple.instances.user-service[0].uri",
+@@ -73,6 +75,43 @@ class GatewaySecurityIntegrationTest {
+         );
+     }
+ 
++    @Test
++    void inventoryAvailabilityPublic() throws Exception {
++        var r=send("GET","/api/inventory/101/availability?quantity=2",null);
++        assertThat(r.statusCode()).isEqualTo(200);
++        assertThat(DOWNSTREAM_REQUESTS.get()).isEqualTo(1);
++        assertThat(LAST_REQUEST.get().path()).isEqualTo("/api/inventory/101/availability?quantity=2");
++    }
++
++    @ParameterizedTest
++    @ValueSource(strings={"/api/inventory","/api/inventory/101/stock/add","/api/inventory/101/stock/remove","/api/inventory/my-inventory","/api/inventory/admin"})
++    void inventoryProtectedWithoutToken(String path) throws Exception {
++        assertUnauthorized(send(path.equals("/api/inventory")||path.contains("/stock/")?"POST":"GET",path,path.equals("/api/inventory")||path.contains("/stock/")?"{}":null));
++    }
++
++    @ParameterizedTest
++    @ValueSource(strings={"/api/inventory/internal/reservations","/api/products/internal/101/inventory-metadata"})
++    void inventoryInternalRoutesBlocked(String path) throws Exception {
++        String method=path.contains("/reservations")?"POST":"GET";
++        var r=send(method,path,method.equals("POST")?"{}":null,"Authorization","Bearer "+JwtTestTokens.valid());
++        assertThat(r.statusCode()).isEqualTo(403);
++        assertThat(DOWNSTREAM_REQUESTS.get()).isZero();
++    }
++
++    @Test
++    void inventoryForwardsBearerAndSanitizesIdentity() throws Exception {
++        String bearer="Bearer "+JwtTestTokens.valid();
++        var r=send("GET","/api/inventory/my-inventory",null,"Authorization",bearer,"X-User-Id","999","X-User-Role","ADMIN");
++        assertThat(r.statusCode()).isEqualTo(200);
++        assertThat(LAST_REQUEST.get().authorization()).isEqualTo(bearer);
++        assertIdentityHeadersAbsent();
++    }
++
++    @Test
++    void inventoryRejectsInvalidJwt() throws Exception {
++        assertUnauthorized(send("GET","/api/inventory/admin",null,"Authorization","Bearer "+JwtTestTokens.tampered()));
++    }
++
+     @BeforeEach
+     void resetMock() {
+         DOWNSTREAM_REQUESTS.set(0);
+diff --git a/product-service/src/main/java/com/lg/ecommerce/product/config/SecurityConfig.java b/product-service/src/main/java/com/lg/ecommerce/product/config/SecurityConfig.java
+index dd82a75..5ba5d50 100644
+--- a/product-service/src/main/java/com/lg/ecommerce/product/config/SecurityConfig.java
++++ b/product-service/src/main/java/com/lg/ecommerce/product/config/SecurityConfig.java
+@@ -34,7 +34,10 @@ public class SecurityConfig {
+             JwtValidationService jwt, CurrentAccountClient accounts,
+             RestAuthenticationEntryPoint entryPoint, RestAccessDeniedHandler denied,
+             @Value("${springdoc.api-docs.enabled:false}") boolean docs,
+-            @Value("${springdoc.swagger-ui.enabled:false}") boolean ui) throws Exception {
++            @Value("${springdoc.swagger-ui.enabled:false}") boolean ui,
++            @Value("${inventory.metadata.secret:}") String metadataSecret,
++            @Value("${inventory.metadata.issuer:lg-ecommerce-internal}") String metadataIssuer,
++            @Value("${jwt.secret}") String userSecret) throws Exception {
+ 
+         var p = PathPatternRequestMatcher.withDefaults();
+         List<RequestMatcher> publicPaths = new ArrayList<>(List.of(
+@@ -71,6 +74,8 @@ public class SecurityConfig {
+                 .authenticationManager(manager)
+                 .authorizeHttpRequests(auth -> auth
+                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
++                        .requestMatchers(InventoryMetadataAuthentication.PATH).hasAuthority("product:inventory-metadata")
++                        .requestMatchers("/api/products/internal/**").denyAll()
+                         .requestMatchers(publicEndpoints).permitAll()
+                         .requestMatchers(HttpMethod.GET, "/api/products/test", "/actuator/info").authenticated()
+                         .requestMatchers(HttpMethod.GET, "/api/products/my-products").hasRole("SELLER")
+@@ -84,7 +89,8 @@ public class SecurityConfig {
+                         .requestMatchers(HttpMethod.DELETE, "/api/categories/{id}").hasRole("ADMIN")
+                         .anyRequest().denyAll())
+                 .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint).accessDeniedHandler(denied))
+-                .addFilterBefore(filter, UsernamePasswordAuthenticationFilter.class);
++                .addFilterBefore(filter, UsernamePasswordAuthenticationFilter.class)
++                .addFilterBefore(new InventoryMetadataAuthentication(metadataSecret, metadataIssuer, userSecret), JwtAuthenticationFilter.class);
+         return http.build();
+     }
+ }
+diff --git a/product-service/src/main/java/com/lg/ecommerce/product/controller/InternalInventoryMetadataController.java b/product-service/src/main/java/com/lg/ecommerce/product/controller/InternalInventoryMetadataController.java
+new file mode 100644
+index 0000000..cf03c6e
+--- /dev/null
++++ b/product-service/src/main/java/com/lg/ecommerce/product/controller/InternalInventoryMetadataController.java
+@@ -0,0 +1,21 @@
++package com.lg.ecommerce.product.controller;
++import com.lg.ecommerce.product.repository.ProductRepository;
++import com.lg.ecommerce.product.exception.ProductNotFoundException;
++import org.springframework.transaction.annotation.Transactional;
++import org.springframework.security.access.prepost.PreAuthorize;
++import org.springframework.web.bind.annotation.*;
++
++@RestController
++@RequestMapping("/api/products/internal")
++public class InternalInventoryMetadataController {
++    private final ProductRepository products;
++    public InternalInventoryMetadataController(ProductRepository products){this.products=products;}
++    public record Metadata(Long productId,Long sellerId,String status,boolean categoryActive){}
++    @GetMapping("/{productId}/inventory-metadata")
++    @PreAuthorize("hasAuthority('product:inventory-metadata')")
++    @Transactional(readOnly=true)
++    public Metadata metadata(@PathVariable long productId){
++        var p=products.findById(productId).orElseThrow(ProductNotFoundException::new);
++        return new Metadata(p.getId(),p.getSellerId(),p.getStatus().name(),p.getCategory().isActive());
++    }
++}
+diff --git a/product-service/src/main/java/com/lg/ecommerce/product/security/InventoryMetadataAuthentication.java b/product-service/src/main/java/com/lg/ecommerce/product/security/InventoryMetadataAuthentication.java
+new file mode 100644
+index 0000000..60733ff
+--- /dev/null
++++ b/product-service/src/main/java/com/lg/ecommerce/product/security/InventoryMetadataAuthentication.java
+@@ -0,0 +1,51 @@
++package com.lg.ecommerce.product.security;
++
++import io.jsonwebtoken.*;
++import javax.crypto.spec.SecretKeySpec;
++import jakarta.servlet.*;
++import jakarta.servlet.http.*;
++import org.springframework.http.HttpMethod;
++import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
++import org.springframework.security.core.authority.SimpleGrantedAuthority;
++import org.springframework.security.core.context.SecurityContextHolder;
++import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
++import org.springframework.security.web.filter.OncePerRequestFilter;
++import java.util.*;
++import java.io.IOException;
++import java.time.Instant;
++
++// Only the narrow metadata endpoint accepts service credentials.
++public final class InventoryMetadataAuthentication extends OncePerRequestFilter {
++    public static final org.springframework.security.web.util.matcher.RequestMatcher PATH=
++        PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.GET,"/api/products/internal/{id:[0-9]+}/inventory-metadata");
++    private final JwtParser parser;
++    public InventoryMetadataAuthentication(String secret,String issuer,String userSecret){
++        if(secret.isBlank()){parser=null;return;} // Unconfigured feature fails closed.
++        byte[] key=Base64.getDecoder().decode(secret);
++        if(key.length<32||Arrays.equals(key,Base64.getDecoder().decode(userSecret)))throw new IllegalArgumentException("Distinct Product inventory signing key required");
++        parser=Jwts.parser().verifyWith(new SecretKeySpec(key,"HmacSHA256")).requireIssuer(issuer).requireAudience("product-service").build();
++    }
++    @Override protected boolean shouldNotFilter(HttpServletRequest r){return !PATH.matches(r);}
++    @Override protected void doFilterInternal(HttpServletRequest r,HttpServletResponse s,FilterChain chain)throws ServletException,IOException{
++        var headers=Collections.list(r.getHeaders("Authorization"));
++        try{
++            if(parser==null||headers.size()!=1||!headers.get(0).regionMatches(true,0,"Bearer ",0,7))throw new JwtException("Missing service token");
++            String token=headers.get(0).substring(7);
++            if(token.isBlank()||token.indexOf(',')>=0||token.chars().anyMatch(Character::isWhitespace))throw new JwtException("Invalid service token");
++            var signed=parser.parseSignedClaims(token);Claims c=signed.getPayload();
++            if(!"HS256".equals(signed.getHeader().getAlgorithm())||!"inventory-service".equals(c.getSubject())
++                ||!"product:inventory-metadata".equals(c.get("scope",String.class))||c.getIssuedAt()==null||c.getExpiration()==null
++                ||c.getIssuedAt().toInstant().isAfter(Instant.now().plusSeconds(5))||!c.getExpiration().after(c.getIssuedAt())
++                ||c.getExpiration().getTime()-c.getIssuedAt().getTime()>300000L)throw new JwtException("Invalid service claims");
++            var context=SecurityContextHolder.createEmptyContext();
++            context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated("inventory-service",null,List.of(new SimpleGrantedAuthority("product:inventory-metadata"))));
++            SecurityContextHolder.setContext(context);
++        }catch(JwtException|IllegalArgumentException ex){
++            SecurityContextHolder.clearContext();s.setStatus(401);s.setContentType("application/json");s.setHeader("WWW-Authenticate","Bearer");
++            s.getWriter().write("""
++                {"status":401,"message":"Invalid or expired service token"}
++                """);return;
++        }
++        chain.doFilter(r,s);
++    }
++}
+diff --git a/product-service/src/main/java/com/lg/ecommerce/product/security/JwtAuthenticationFilter.java b/product-service/src/main/java/com/lg/ecommerce/product/security/JwtAuthenticationFilter.java
+index 1a0a050..e0d4ffb 100644
+--- a/product-service/src/main/java/com/lg/ecommerce/product/security/JwtAuthenticationFilter.java
++++ b/product-service/src/main/java/com/lg/ecommerce/product/security/JwtAuthenticationFilter.java
+@@ -33,7 +33,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
+     protected boolean shouldNotFilter(HttpServletRequest request) {
+         // Catalog endpoints are deliberately anonymous even when a stale token
+         // is sent (same public endpoint convention as LG-118).
+-        return publicEndpoints.matches(request);
++        return publicEndpoints.matches(request) || InventoryMetadataAuthentication.PATH.matches(request);
+     }
+ 
+     @Override
+diff --git a/product-service/src/main/resources/application.properties b/product-service/src/main/resources/application.properties
+index d13b8ba..eaa08f8 100644
+--- a/product-service/src/main/resources/application.properties
++++ b/product-service/src/main/resources/application.properties
+@@ -35,3 +35,6 @@ springdoc.swagger-ui.enabled=false
+ server.error.include-message=never
+ server.error.include-stacktrace=never
+ server.forward-headers-strategy=none
++# Sprint 5: internal metadata credentials; disabled if key is absent.
++inventory.metadata.secret=${PRODUCT_INVENTORY_SECRET:}
++inventory.metadata.issuer=lg-ecommerce-internal
+diff --git a/product-service/src/test/java/com/lg/ecommerce/product/integration/CatalogIntegrationTest.java b/product-service/src/test/java/com/lg/ecommerce/product/integration/CatalogIntegrationTest.java
+index 3669057..f433432 100644
+--- a/product-service/src/test/java/com/lg/ecommerce/product/integration/CatalogIntegrationTest.java
++++ b/product-service/src/test/java/com/lg/ecommerce/product/integration/CatalogIntegrationTest.java
+@@ -54,6 +54,8 @@ class CatalogIntegrationTest {
+                 () -> Base64.getEncoder().encodeToString(KEY));
+ 
+         registry.add("jwt.issuer", () -> ISSUER);
++        registry.add("inventory.metadata.secret", () -> "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8=");
++        registry.add("inventory.metadata.issuer", () -> "lg-ecommerce-internal");
+ 
+         registry.add(
+                 "spring.cloud.discovery.client.simple.instances.user-service[0].uri",
+@@ -148,6 +150,29 @@ class CatalogIntegrationTest {
+                 .content(productJson(category,name,sku,brand,price))).andExpect(status().isCreated()).andReturn());
+     }
+ 
++    private String metadataToken(String subject,String audience,String scope) {
++        byte[] serviceKey=Base64.getDecoder().decode("YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8=");
++        return "Bearer "+Jwts.builder().issuer("lg-ecommerce-internal").subject(subject)
++                .audience().add(audience).and().claim("scope",scope)
++                .issuedAt(Date.from(Instant.now().minusSeconds(1))).expiration(Date.from(Instant.now().plusSeconds(60)))
++                .signWith(new SecretKeySpec(serviceKey,"HmacSHA256"),Jwts.SIG.HS256).compact();
++    }
++
++    @Test void inventoryMetadataRequiresTrustedCredentials() throws Exception {
++        long cat=category("Inventory metadata");
++        long id=product(cat,seller,"Television","META-1","LG","100.00");
++        String path=PRODUCTS+"/internal/"+id+"/inventory-metadata";
++        mvc.perform(get(path)).andExpect(status().isUnauthorized());
++        mvc.perform(auth(get(path),seller)).andExpect(status().isUnauthorized());
++        mvc.perform(auth(get(path),metadataToken("inventory-service","inventory-service","product:inventory-metadata"))).andExpect(status().isUnauthorized());
++        mvc.perform(auth(get(path),metadataToken("inventory-service","product-service","other"))).andExpect(status().isUnauthorized());
++        String trusted=metadataToken("inventory-service","product-service","product:inventory-metadata");
++        mvc.perform(auth(get(path),trusted)).andExpect(status().isOk()).andExpect(jsonPath("$.productId").value(id))
++            .andExpect(jsonPath("$.sellerId").value(2)).andExpect(jsonPath("$.categoryActive").value(true));
++        mvc.perform(auth(get(PRODUCTS+"/test"),trusted)).andExpect(status().isUnauthorized());
++        mvc.perform(auth(get(PRODUCTS+"/internal/999999/inventory-metadata"),trusted)).andExpect(status().isNotFound());
++    }
++
+     @Test void healthAndSwagger() throws Exception {
+         mvc.perform(get("/actuator/health")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
+         mvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());

@@ -59,7 +59,8 @@ public class SecurityConfig {
                 paths.matcher(HttpMethod.GET, "/api/products/search"),
                 paths.matcher(HttpMethod.GET, "/api/products/{id:[0-9]+}"),
                 paths.matcher(HttpMethod.GET, "/api/categories"),
-                paths.matcher(HttpMethod.GET, "/api/categories/{id:[0-9]+}"));
+                paths.matcher(HttpMethod.GET, "/api/categories/{id:[0-9]+}"),
+                paths.matcher(HttpMethod.GET, "/api/inventory/{id:[0-9]+}/availability"));
 
         JwtAuthenticationFilter jwtFilter =
                 new JwtAuthenticationFilter(jwtValidationService,
@@ -79,6 +80,8 @@ public class SecurityConfig {
                         // Permit only internal error dispatches so a gateway
                         // failure remains a 5xx, not a misleading 401.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers("/api/inventory/internal", "/api/inventory/internal/**",
+                                "/api/products/internal", "/api/products/internal/**").denyAll()
                         .requestMatchers(publicEndpoints).permitAll()
 
 // Prevent external access to internal Eureka routes

@@ -1,0 +1,2 @@
+package com.lg.ecommerce.inventory.enums;
+public enum StockMovementType { INITIAL_STOCK, STOCK_ADDED, STOCK_REMOVED, STOCK_RESERVED, RESERVATION_RELEASED, RESERVATION_EXPIRED, STOCK_DEDUCTED }
