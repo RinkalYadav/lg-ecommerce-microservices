@@ -66,6 +66,11 @@ class GatewaySecurityIntegrationTest {
         registry.add(
                 "spring.cloud.discovery.client.simple.instances.user-service[0].uri",
                 () -> "http://127.0.0.1:" + DOWNSTREAM.getAddress().getPort());
+        registry.add(
+                "spring.cloud.discovery.client.simple.instances.product-service[0].uri",
+                () -> "http://127.0.0.1:" +
+                        DOWNSTREAM.getAddress().getPort()
+        );
     }
 
     @BeforeEach
@@ -478,4 +483,89 @@ class GatewaySecurityIntegrationTest {
         assertThat(response.statusCode()).isEqualTo(503);
         assertThat(DOWNSTREAM_REQUESTS.get()).isEqualTo(1);
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/api/products",
+            "/api/products/search",
+            "/api/products/12",
+            "/api/categories",
+            "/api/categories/12"
+    })
+    void sprint4PublicCatalogRoutes(String path)
+            throws Exception {
+
+        assertThat(send("GET", path, null).statusCode())
+                .isEqualTo(200);
+
+        assertThat(LAST_REQUEST.get().path())
+                .isEqualTo(path);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/api/products/my-products",
+            "/api/products/admin",
+            "/api/products/test",
+            "/api/categories/admin",
+            "/api/users/me"
+    })
+    void sprint4ManagementRoutesRemainProtected(String path)
+            throws Exception {
+
+        assertUnauthorized(send("GET", path, null));
+    }
+    @Test
+    void sprint4ProductWriteRequiresTokenAndForwardsOriginalToken()
+            throws Exception {
+
+        assertUnauthorized(
+                send("POST", "/api/products", "{}")
+        );
+
+        String bearer = "Bearer " +
+                JwtTestTokens.role("SELLER");
+
+        DOWNSTREAM_STATUS.set(201);
+
+        assertThat(send(
+                "POST",
+                "/api/products",
+                "{}",
+                "Authorization", bearer,
+                "X-User-Id", "999",
+                "x-user-role", "ADMIN",
+                "X-User-Email", "fake@example.test"
+        ).statusCode()).isEqualTo(201);
+
+        assertThat(LAST_REQUEST.get().path())
+                .isEqualTo("/api/products");
+
+        assertThat(LAST_REQUEST.get().authorization())
+                .isEqualTo(bearer);
+
+        assertIdentityHeadersAbsent();
+
+        DOWNSTREAM_STATUS.set(403);
+
+        assertThat(send(
+                "DELETE",
+                "/api/products/12",
+                null,
+                "Authorization", bearer
+        ).statusCode()).isEqualTo(403);
+    }
+    @Test
+    void sprint4InvalidTokenRejectedForManagementRoute()
+            throws Exception {
+
+        assertUnauthorized(send(
+                "GET",
+                "/api/products/admin",
+                null,
+                "Authorization",
+                "Bearer " + JwtTestTokens.tampered()
+        ));
+    }
+
 }

@@ -776,4 +776,62 @@ class JwtAuthenticationIntegrationTest {
         assertFalse(claims.containsKey("secret"));
         assertFalse(claims.containsKey("signingKey"));
     }
+
+    @Test
+    void currentUserReturnsStableIdAndCurrentRoleWithoutPassword()
+            throws Exception {
+
+        User user = createUser(UserRole.SELLER, true);
+
+        String token = loginAndGetToken(EMAIL, PASSWORD);
+
+        user.setRole(UserRole.CUSTOMER);
+        userRepository.saveAndFlush(user);
+
+        mockMvc.perform(
+                        get("/api/users/me")
+                                .header(HttpHeaders.AUTHORIZATION,
+                                        "Bearer " + token)
+                                .header("X-User-Id", "999")
+                                .header("X-User-Role", "ADMIN")
+                )
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id")
+                        .value(user.getId().intValue()))
+                .andExpect(jsonPath("$.email").value(EMAIL))
+                .andExpect(jsonPath("$.role").value("CUSTOMER"))
+                .andExpect(jsonPath("$.enabled").value(true))
+                .andExpect(jsonPath("$.password").doesNotExist());
+
+        user.setEnabled(false);
+        userRepository.saveAndFlush(user);
+
+        mockMvc.perform(
+                        get("/api/users/me")
+                                .header(HttpHeaders.AUTHORIZATION,
+                                        "Bearer " + token)
+                )
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void currentUserRejectsAnonymousAndDeletedAccounts()
+            throws Exception {
+
+        mockMvc.perform(get("/api/users/me"))
+                .andExpect(status().isUnauthorized());
+
+        User user = createUser(UserRole.SELLER, true);
+
+        String token = loginAndGetToken(EMAIL, PASSWORD);
+
+        userRepository.delete(user);
+
+        mockMvc.perform(
+                        get("/api/users/me")
+                                .header(HttpHeaders.AUTHORIZATION,
+                                        "Bearer " + token)
+                )
+                .andExpect(status().isUnauthorized());
+    }
 }
