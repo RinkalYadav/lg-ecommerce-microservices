@@ -97,4 +97,18 @@ public class CartTransactions{
         if(found.isEmpty()||found.get().getItems().isEmpty())return;
         var c=found.get();c.clear();c.touch(now());carts.flush();committed("clear");
     }
+
+    @Transactional
+    public OperationReply cleanupPaidOrder(OperationKey key,long cartId,long version){
+        var replay=replay(key);if(replay.isPresent())return replay.get();
+        var c=carts.lockCustomer(key.customerId());
+        replay=replay(key);if(replay.isPresent())return replay.get();
+        var op=claim(key);String result="SKIPPED_VERSION";
+        if(c.isPresent()&&Objects.equals(c.get().getId(),cartId)&&Objects.equals(c.get().getVersion(),version)){
+            if(!c.get().getItems().isEmpty()){c.get().clear();c.get().touch(now());carts.flush();committed("paid_cleanup");}
+            result="CLEARED";
+        }
+        String body=json.writeValueAsString(Map.of("result",result));
+        op.complete(200,body);ops.flush();return new OperationReply(200,body);
+    }
 }

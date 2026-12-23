@@ -62,6 +62,8 @@ class GatewaySecurityIntegrationTest {
     static void registerMockService(DynamicPropertyRegistry registry) {
         registry.add("jwt.secret", () -> JwtTestTokens.SECRET);
         registry.add("jwt.issuer", () -> JwtTestTokens.ISSUER);
+        registry.add("spring.cloud.discovery.client.simple.instances.payment-service[0].uri",
+                () -> "http://127.0.0.1:" + DOWNSTREAM.getAddress().getPort());
         registry.add("spring.cloud.discovery.client.simple.instances.order-service[0].uri",
                 () -> "http://127.0.0.1:" + DOWNSTREAM.getAddress().getPort());
         registry.add("spring.cloud.discovery.client.simple.instances.cart-service[0].uri",
@@ -173,6 +175,18 @@ class GatewaySecurityIntegrationTest {
             var blocked=send("POST",path,"{}","Authorization",bearer);assertThat(blocked.statusCode()).isEqualTo(403);
         }
         assertThat(DOWNSTREAM_REQUESTS.get()).isEqualTo(prior);
+    }
+
+    @Test void sprint8PaymentWebhookAndInternalRestrictions()throws Exception{
+        assertUnauthorized(send("GET","/api/payments",null));
+        assertUnauthorized(send("POST","/api/payments/webhooks/razorpay/extra","{}"));
+        String body="{\"event\": \"payment.captured\"}";
+        var hook=send("POST","/api/payments/webhooks/razorpay",body,"X-Razorpay-Signature","test-signature");
+        assertThat(hook.statusCode()).isEqualTo(200);assertThat(LAST_REQUEST.get().body()).isEqualTo(body);
+        String bearer="Bearer "+JwtTestTokens.role("CUSTOMER");
+        assertThat(send("GET","/api/payments",null,"Authorization",bearer).statusCode()).isEqualTo(200);
+        for(String path:java.util.List.of("/api/payments/internal/test","/api/cart/internal/cleanup","/api/orders/internal/test/capture"))
+            assertThat(send("POST",path,"{}","Authorization",bearer).statusCode()).isEqualTo(403);
     }
 
     @BeforeEach

@@ -29,6 +29,9 @@ public class CustomerOrder {
  @Column(name="created_at",nullable=false,updatable=false) public Instant createdAt;
  @Column(nullable=false) public Instant updatedAt;
  public Instant cancelledAt;
+ @Column(length=64,unique=true) public String acceptedPaymentNumber;
+ @Column(length=16) public String cartCleanupResult;
+ @Column(precision=18,scale=2) public BigDecimal verifiedRefundAmount;
  @Enumerated(EnumType.STRING) @Column(name="work_action",length=20) public WorkAction workAction;
  @Column(length=36) public String claimToken;
  @Column(name="lease_until") public Instant leaseUntil;

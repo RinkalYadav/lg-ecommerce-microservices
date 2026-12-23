@@ -1,0 +1,2 @@
+package com.lg.ecommerce.payment.enums;
+public enum SettlementStatus { NOT_STARTED,PENDING,CONFIRMING_ORDER,COMPLETED,REFUND_REQUIRED,RECOVERY_REQUIRED,REFUND_COMPLETED }

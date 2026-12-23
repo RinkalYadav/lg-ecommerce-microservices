@@ -155,4 +155,20 @@ class CartIntegrationTest extends CartTestSupport {
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->tx.add(key,snapshot,badProduct,1,1));
         assertEquals(1,carts.count());assertEquals(1,items.count());assertEquals(1,operations.count());
     }
+    @Test void sprint8ConditionalPaidCleanup()throws Exception{
+        mvc.perform(addRequest(101,1,"first")).andExpect(status().isCreated());
+        var original=reader.snapshot(customer.id());
+        mvc.perform(addRequest(101,1,"newer")).andExpect(status().isOk());
+        var stale=OperationKey.of(customer.id(),OperationType.ORDER_CLEANUP,"paid-stale","order1");
+        var skipped=tx.cleanupPaidOrder(stale,original.cartId(),original.version());
+        assertEquals("SKIPPED_VERSION",JSON.readTree(skipped.json()).path("result").asText());
+        assertEquals(2,quantity(101));
+        var current=reader.snapshot(customer.id());
+        var key=OperationKey.of(customer.id(),OperationType.ORDER_CLEANUP,"paid-current","order2");
+        var cleared=tx.cleanupPaidOrder(key,current.cartId(),current.version());
+        assertEquals("CLEARED",JSON.readTree(cleared.json()).path("result").asText());
+        assertEquals(0,items.count());
+        assertEquals(cleared.json(),tx.cleanupPaidOrder(key,current.cartId(),current.version()).json());
+        mvc.perform(auth(post(BASE+"/internal/cleanup"))).andExpect(status().isForbidden());
+    }
 }
