@@ -43,7 +43,8 @@ public class SecurityConfig {
             AuthenticationManager authenticationManager,
             JwtValidationService jwtValidationService,
             RestAuthenticationEntryPoint authenticationEntryPoint,
-            RestAccessDeniedHandler accessDeniedHandler)
+            RestAccessDeniedHandler accessDeniedHandler,
+            @org.springframework.beans.factory.annotation.Value("${gateway.payment-sandbox-cors-enabled:false}") boolean sandboxCors)
             throws Exception {
 
         PathPatternRequestMatcher.Builder paths =
@@ -52,6 +53,7 @@ public class SecurityConfig {
         RequestMatcher publicEndpoints = new OrRequestMatcher(
                 paths.matcher(HttpMethod.POST, "/api/users/register"),
                 paths.matcher(HttpMethod.POST, "/api/users/login"),
+                paths.matcher(HttpMethod.POST, "/api/payments/webhooks/razorpay"),
                 paths.matcher(HttpMethod.GET, "/actuator/health"),
                 paths.matcher(HttpMethod.GET, "/actuator/health/liveness"),
                 paths.matcher(HttpMethod.GET, "/actuator/health/readiness"),
@@ -66,6 +68,17 @@ public class SecurityConfig {
                 new JwtAuthenticationFilter(jwtValidationService,
                         authenticationEntryPoint, publicEndpoints);
 
+        if(sandboxCors){
+            var cors=new org.springframework.web.cors.CorsConfiguration();
+            cors.setAllowedOrigins(java.util.List.of("http://localhost:8086"));
+            cors.setAllowedMethods(java.util.List.of("GET","POST","OPTIONS"));
+            cors.setAllowedHeaders(java.util.List.of("Authorization","Content-Type","Idempotency-Key"));
+            var source=new org.springframework.web.cors.UrlBasedCorsConfigurationSource();
+            source.registerCorsConfiguration("/api/payments/**",cors);
+            source.registerCorsConfiguration("/api/orders/**",cors);
+            source.registerCorsConfiguration("/api/users/login",cors);
+            http.cors(c->c.configurationSource(source));
+        }
         http
                 // Reassess CSRF if cookie-based authentication is added.
                 .csrf(AbstractHttpConfigurer::disable)
@@ -81,7 +94,7 @@ public class SecurityConfig {
                         // failure remains a 5xx, not a misleading 401.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/api/inventory/internal", "/api/inventory/internal/**",
-                                "/api/products/internal", "/api/products/internal/**", "/api/orders/internal", "/api/orders/internal/**").denyAll()
+                                "/api/products/internal", "/api/products/internal/**", "/api/orders/internal", "/api/orders/internal/**", "/api/cart/internal", "/api/cart/internal/**", "/api/payments/internal", "/api/payments/internal/**").denyAll()
                         .requestMatchers(publicEndpoints).permitAll()
 
 // Prevent external access to internal Eureka routes

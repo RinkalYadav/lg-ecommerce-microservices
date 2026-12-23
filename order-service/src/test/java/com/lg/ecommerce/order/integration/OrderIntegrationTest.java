@@ -125,4 +125,12 @@ class OrderIntegrationTest extends OrderTestSupport {
   String n=number(checkout("expire"));advance(901);FAIL_INVENTORY.set(true);schedules.runExpiry();assertEquals(OrderStatus.RECOVERY_REQUIRED,state(n));
   FAIL_INVENTORY.set(false);advance(6);schedules.runRecovery();assertEquals(OrderStatus.EXPIRED,state(n));assertEquals(0,held());
  }
+ @Test void sprint8CaptureAssociationAndLatePayment(){
+  String n=number(checkout("capture-association"));var context=tx.paymentContext(n);assertTrue(context.activeHolds());
+  String payment="PAY-00000000000000000000000000000001";
+  var captured=tx.acceptCapture(n,payment,customer.id(),context.amount(),context.currency());assertEquals("PENDING",captured.result());worker.drive(captured.id());
+  assertEquals(OrderStatus.CONFIRMED,state(n));assertEquals("COMPLETED",tx.acceptCapture(n,payment,customer.id(),context.amount(),context.currency()).result());assertEquals(1,CONFIRM_MUTATIONS.get());
+  assertEquals("REFUND_REQUIRED",tx.acceptCapture(n,"PAY-00000000000000000000000000000002",customer.id(),context.amount(),context.currency()).result());assertEquals(1,CONFIRM_MUTATIONS.get());
+  assertEquals("RECORDED",tx.recordRefund(n,payment,customer.id(),context.amount(),context.currency()));assertEquals(PaymentStatus.REFUNDED,tx.paymentContext(n).paymentStatus());assertEquals(1,CONFIRM_MUTATIONS.get());
+ }
 }

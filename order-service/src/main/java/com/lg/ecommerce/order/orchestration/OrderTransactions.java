@@ -95,6 +95,46 @@ public class OrderTransactions {
   change(o,OrderStatus.CONFIRMING,"TRUSTED_PAYMENT_VERIFIED",ActorType.TRUSTED_PAYMENT,null);return o.id;
  }
  @Transactional
+ public CaptureResult expirePayment(String number){
+  var o=orders.lockNumber(number).orElseThrow(()->OrderException.missing("Order not found"));
+  if(o.status==OrderStatus.PENDING_PAYMENT&&o.reservationExpiresAt!=null&&!o.reservationExpiresAt.isAfter(now())){
+   o.workAction=WorkAction.EXPIRE;o.nextAttemptAt=now();o.retries=0;change(o,OrderStatus.EXPIRING,"RESERVATION_DEADLINE",ActorType.SYSTEM,null);return new CaptureResult(o.id,"PENDING");
+  }return new CaptureResult(o.id,o.status.name());
+ }
+ public record PaymentContext(String orderNumber,long customerId,java.math.BigDecimal amount,String currency,OrderStatus status,PaymentStatus paymentStatus,
+  Instant reservationExpiresAt,String acceptedPaymentNumber,boolean activeHolds,String cartCleanupResult){}
+ public record CaptureResult(long id,String result){}
+ private PaymentContext context(CustomerOrder o){return new PaymentContext(o.orderNumber,o.customerId,o.totalAmount,o.currency,o.status,o.paymentStatus,o.reservationExpiresAt,o.acceptedPaymentNumber,
+  o.status==OrderStatus.PENDING_PAYMENT&&o.reservationExpiresAt!=null&&o.reservationExpiresAt.isAfter(now())&&!o.reservations.isEmpty()&&o.reservations.stream().allMatch(r->r.reservationStatus==ReservationState.RESERVED&&r.expiresAt!=null&&r.expiresAt.isAfter(now())),o.cartCleanupResult);}
+ @Transactional(readOnly=true)
+ public PaymentContext paymentContext(String number){return context(orders.findByOrderNumber(number).orElseThrow(()->OrderException.missing("Order not found")));}
+ @Transactional
+ public CaptureResult acceptCapture(String number,String paymentNumber,long customer,java.math.BigDecimal amount,String currency){
+  var o=orders.lockNumber(number).orElseThrow(()->OrderException.missing("Order not found"));
+  if(o.customerId!=customer||o.totalAmount.compareTo(amount)!=0||!o.currency.equals(currency))throw OrderException.conflict("Payment evidence mismatch");
+  if(o.acceptedPaymentNumber!=null){
+   if(!o.acceptedPaymentNumber.equals(paymentNumber))return new CaptureResult(o.id,"REFUND_REQUIRED");
+   return new CaptureResult(o.id,o.status==OrderStatus.CONFIRMED?"COMPLETED":"PENDING");
+  }
+  if(!context(o).activeHolds())return new CaptureResult(o.id,"REFUND_REQUIRED");
+  o.acceptedPaymentNumber=paymentNumber;o.paymentStatus=PaymentStatus.SUCCESS;o.workAction=WorkAction.CONFIRM;o.nextAttemptAt=now();o.retries=0;
+  change(o,OrderStatus.CONFIRMING,"TRUSTED_PAYMENT_VERIFIED",ActorType.TRUSTED_PAYMENT,null);
+  return new CaptureResult(o.id,"PENDING");
+ }
+ @Transactional
+ public String recordRefund(String number,String paymentNumber,long customer,java.math.BigDecimal total,String currency){
+  var o=orders.lockNumber(number).orElseThrow(()->OrderException.missing("Order not found"));
+  if(o.customerId!=customer||!o.currency.equals(currency)||total.signum()<=0||total.compareTo(o.totalAmount)>0)throw OrderException.conflict("Refund evidence mismatch");
+  if(!Objects.equals(o.acceptedPaymentNumber,paymentNumber))return "NOT_ASSOCIATED";
+  if(o.verifiedRefundAmount==null||total.compareTo(o.verifiedRefundAmount)>0){o.verifiedRefundAmount=total;o.paymentStatus=total.compareTo(o.totalAmount)==0?PaymentStatus.REFUNDED:PaymentStatus.PARTIALLY_REFUNDED;o.touch(now());}
+  return "RECORDED";
+ }
+ public record CleanupContext(long id,long customerId,long cartId,long cartVersion,String orderNumber){}
+ @Transactional(readOnly=true)
+ public Optional<CleanupContext> cleanupContext(long id){return orders.findById(id).filter(o->o.status==OrderStatus.CONFIRMED&&o.acceptedPaymentNumber!=null&&o.cartCleanupResult==null).map(o->new CleanupContext(o.id,o.customerId,o.sourceCartId,o.sourceCartVersion,o.orderNumber));}
+ @Transactional
+ public void cleanupComplete(long id,String result){var o=lock(id);if(o.status==OrderStatus.CONFIRMED&&o.cartCleanupResult==null&&Set.of("CLEARED","SKIPPED_VERSION").contains(result)){o.cartCleanupResult=result;o.touch(now());}}
+ @Transactional
  public Optional<String> claim(long id){
   var o=lock(id);var time=now();
   if(o.workAction==null||(o.leaseUntil!=null&&o.leaseUntil.isAfter(time))||(o.nextAttemptAt!=null&&o.nextAttemptAt.isAfter(time)))return Optional.empty();

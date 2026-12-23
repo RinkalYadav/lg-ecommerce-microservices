@@ -21,5 +21,7 @@ public interface OrderRepository extends JpaRepository<CustomerOrder,Long>,JpaSp
  List<Long> due(@Param("now") Instant now,Pageable page);
  @Query("select o.id from CustomerOrder o where o.status=:status and o.reservationExpiresAt<=:now order by o.reservationExpiresAt,o.id")
  List<Long> expired(@Param("status")OrderStatus status,@Param("now")Instant now,Pageable page);
+ @Query("select o.id from CustomerOrder o where o.status=:status and o.acceptedPaymentNumber is not null and o.cartCleanupResult is null order by o.id")
+ List<Long> dueCleanup(@Param("status") OrderStatus status,Pageable page);
  long countByStatus(OrderStatus status);
 }

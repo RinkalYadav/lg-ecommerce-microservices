@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>LG Test Mode Checkout</title>
+<style>body{font:16px system-ui,sans-serif;background:#f5f6f8;color:#17212b;max-width:600px;margin:48px auto;padding:16px}main{background:#fff;border:1px solid #ddd;border-radius:12px;padding:24px}label{display:block;margin-top:16px}input,button{box-sizing:border-box;font:inherit;padding:10px;border-radius:6px;border:1px solid #aaa;width:100%;margin-top:5px}button{background:#0d4c70;color:white;margin-top:14px;cursor:pointer}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f6f8;padding:12px}small{color:#526374}</style></head>
+<body><main><h1>Razorpay Test Mode</h1><p>Local development only. Use official test payment instruments, never real card or UPI details.</p>
+<label>Disposable customer email<input id="email" type="email" autocomplete="off"></label><label>Password<input id="password" type="password" autocomplete="off"></label><button id="login">Sign in</button>
+<label>Order number<input id="order" autocomplete="off"></label><label>Idempotency key<input id="key" autocomplete="off"></label>
+<button id="init" disabled>Initialize or replay payment</button><button id="pay" disabled>Open Razorpay Test Checkout</button><button id="verify" disabled>Replay verification / check status</button>
+<pre id="result" aria-live="polite">Sign in to begin.</pre><small>Tokens are kept in memory only. Closing this page clears them. Do not share your test credentials.</small>
+</main><script src="https://checkout.razorpay.com/v1/checkout.js"></script><script>
+'use strict';
+const $=id=>document.getElementById(id),gateway='http://localhost:8080';
+let token=null,payment=null,evidence=null,orderNumber=null;
+const args=new URLSearchParams(location.search);$('order').value=args.get('order')||'';$('key').value=args.get('key')||crypto.randomUUID();
+function render(value){$('result').textContent=typeof value==='string'?value:JSON.stringify(value,null,2)}
+async function call(path,method='GET',body,extra={}){
+ const h={...extra};if(token)h.Authorization='Bearer '+token;if(body!==undefined)h['Content-Type']='application/json';
+ const r=await fetch(gateway+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(data.message||'HTTP '+r.status);return data;
+}
+async function safely(task){try{await task()}catch(e){render(e.message)}}
+$('login').onclick=()=>safely(async()=>{token=null;try{const result=await call('/api/users/login','POST',{email:$('email').value,password:$('password').value});token=result.accessToken;if(!token)throw Error('No access token');$('init').disabled=false;render('Signed in. Initialize the same order/key used by the smoke script.')}finally{$('password').value=''}});
+$('init').onclick=()=>safely(async()=>{orderNumber=$('order').value;evidence=null;payment=await call('/api/payments/initiate','POST',{orderNumber},{'Idempotency-Key':$('key').value});$('pay').disabled=!(payment.providerKeyId?.startsWith('rzp_test_')&&payment.providerOrderId&&['PENDING','AUTHORIZED'].includes(payment.status));$('verify').disabled=false;render(payment)});
+async function refresh(){if(!payment)return;payment=await call('/api/payments/'+encodeURIComponent(payment.paymentNumber));const order=await call('/api/orders/'+encodeURIComponent(orderNumber));render({payment,orderStatus:order.status,orderPaymentStatus:order.paymentStatus})}
+$('pay').onclick=()=>safely(async()=>{if(!payment?.providerKeyId?.startsWith('rzp_test_')||!payment.providerOrderId)throw Error('Test Mode only');if(typeof Razorpay!=='function')throw Error('Could not load official checkout');new Razorpay({key:payment.providerKeyId,amount:payment.amountMinor,currency:payment.currency,order_id:payment.providerOrderId,name:'LG E-Commerce Test',handler:async result=>{evidence={razorpayOrderId:result.razorpay_order_id,razorpayPaymentId:result.razorpay_payment_id,razorpaySignature:result.razorpay_signature};await safely(async()=>{await call('/api/payments/'+encodeURIComponent(payment.paymentNumber)+'/verify','POST',evidence);await refresh()})},modal:{ondismiss:()=>render('Checkout closed. No payment success assumed. Check status or retry the same initialized order.')}}).open()});
+$('verify').onclick=()=>safely(async()=>{if(evidence)await call('/api/payments/'+encodeURIComponent(payment.paymentNumber)+'/verify','POST',evidence);await refresh()});
+</script></body></html>
