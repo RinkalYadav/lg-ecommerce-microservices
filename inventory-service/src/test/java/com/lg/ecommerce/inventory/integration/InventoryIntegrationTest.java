@@ -158,4 +158,24 @@ class InventoryIntegrationTest extends InventoryTestSupport {
         assertEquals(409,assertThrows(InventoryException.class,()->inventory.reserve(new ReserveRequest(101L,11,"too-many",25L),"too-many",ORDER)).status());
         assertEquals(before,operations.count());assertEquals(0,reservations.count());stock(10,0);
     }
+    @Test void abortBeforeReserveSealsExactRequest()throws Exception{
+        init(10);var req=new ReserveRequest(101L,2,"abort-ref",25L);
+        var result=inventory.abortReservation(req,"seal",ORDER);
+        assertEquals(409,result.status());assertTrue(result.json().contains("reservationAborted"));
+        assertEquals(result,inventory.reserve(req,"seal",ORDER));
+        assertEquals(result,inventory.abortReservation(req,"seal",ORDER));
+        assertEquals(0,reservations.count());stock(10,0);
+        assertEquals(409,assertThrows(InventoryException.class,()->inventory.reserve(new ReserveRequest(101L,3,"abort-ref",25L),"seal",ORDER)).status());
+    }
+    @Test void abortAfterReserveReplaysReservationAndNeedsReleaseScope()throws Exception{
+        init(10);var req=new ReserveRequest(101L,2,"reserved-ref",25L);
+        var first=inventory.reserve(req,"winner",ORDER);assertEquals(201,first.status());
+        PRODUCT_STATUS.set(503);
+        assertEquals(first,inventory.abortReservation(req,"winner",ORDER));stock(10,2);
+        var reserveOnly=new com.lg.ecommerce.inventory.security.ServicePrincipal("dev-order-service",Set.of("inventory:reserve"));
+        assertEquals(403,assertThrows(InventoryException.class,()->inventory.abortReservation(req,"winner",reserveOnly)).status());
+        mvc.perform(post(BASE+"/internal/reservations/abort").header("Authorization",user(10,"seller@example.test","SELLER")).header("Idempotency-Key","no").contentType(MediaType.APPLICATION_JSON).content("""
+          {"productId":101,"quantity":1,"referenceId":"no","requesterId":25}
+          """)).andExpect(status().isForbidden());
+    }
 }
