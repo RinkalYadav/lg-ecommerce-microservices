@@ -132,6 +132,20 @@ public class InventoryService {
             return execute(k,()->tx.reserve(normalized,caller,p.sellerId()));
         }catch(RuntimeException e){meters.counter("inventory.reservations.failed").increment();throw e;}
     }
+    /**
+     * Seal the exact reserve operation (same caller, key, normalized fingerprint).
+     * If reserve won, replay its reservation ID. If abort won, a durable 409 tombstone
+     * prevents a delayed request with this key from ever creating a stock hold.
+     * No Product call: compensation must work even if Product Service is unavailable.
+     */
+    public OperationReply abortReservation(ReserveRequest r,String token,ServicePrincipal caller){
+        if(!caller.has("inventory:release"))throw InventoryException.forbidden();
+        positive(r.productId());positive(r.requesterId());tx.quantity(r.quantity(),false);
+        var normalized=new ReserveRequest(r.productId(),r.quantity(),r.referenceId().strip(),r.requesterId());
+        var k=key(OperationType.RESERVE,Actors.identity(caller),token,normalized);
+        return execute(k,()->new OperationReply(409,json.writeValueAsString(Map.of("status",409,"message","Reservation attempt closed",
+            "reservationAborted",true,"referenceId",normalized.referenceId(),"productId",normalized.productId(),"quantity",normalized.quantity(),"requesterId",normalized.requesterId()))));
+    }
     @org.springframework.transaction.annotation.Transactional(readOnly=true)
     public ReservationResponse reservation(UUID id,ServicePrincipal caller){
         if(!caller.has("inventory:read"))throw InventoryException.forbidden();

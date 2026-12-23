@@ -81,7 +81,7 @@ public class SecurityConfig {
                         // failure remains a 5xx, not a misleading 401.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/api/inventory/internal", "/api/inventory/internal/**",
-                                "/api/products/internal", "/api/products/internal/**").denyAll()
+                                "/api/products/internal", "/api/products/internal/**", "/api/orders/internal", "/api/orders/internal/**").denyAll()
                         .requestMatchers(publicEndpoints).permitAll()
 
 // Prevent external access to internal Eureka routes

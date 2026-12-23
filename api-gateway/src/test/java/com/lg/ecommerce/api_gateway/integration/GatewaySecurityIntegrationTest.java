@@ -62,6 +62,8 @@ class GatewaySecurityIntegrationTest {
     static void registerMockService(DynamicPropertyRegistry registry) {
         registry.add("jwt.secret", () -> JwtTestTokens.SECRET);
         registry.add("jwt.issuer", () -> JwtTestTokens.ISSUER);
+        registry.add("spring.cloud.discovery.client.simple.instances.order-service[0].uri",
+                () -> "http://127.0.0.1:" + DOWNSTREAM.getAddress().getPort());
         registry.add("spring.cloud.discovery.client.simple.instances.cart-service[0].uri",
                 () -> "http://127.0.0.1:" + DOWNSTREAM.getAddress().getPort());
         registry.add("spring.cloud.discovery.client.simple.instances.inventory-service[0].uri",
@@ -149,6 +151,28 @@ class GatewaySecurityIntegrationTest {
         assertThat(LAST_REQUEST.get().method()).isEqualTo("POST");
         assertThat(LAST_REQUEST.get().body()).isEqualTo(body);
         assertThat(LAST_REQUEST.get().authorization()).isEqualTo(bearer);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"/api/orders","/api/orders/test","/api/orders/LG-20261223-ABC/history"})
+    void orderRoutesProtectedAndForwardBearer(String path)throws Exception{
+        assertUnauthorized(send("GET",path,null));
+        String bearer="Bearer "+JwtTestTokens.role("CUSTOMER");
+        var r=send("GET",path,null,"Authorization",bearer,"X-User-Id","999","X-User-Role","ADMIN");
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(LAST_REQUEST.get().authorization()).isEqualTo(bearer);
+        assertThat(LAST_REQUEST.get().path()).isEqualTo(path);assertIdentityHeadersAbsent();
+    }
+    @Test void orderMutationAndInternalRestrictions()throws Exception{
+        assertUnauthorized(send("POST","/api/orders/checkout","{}","Authorization","Bearer "+JwtTestTokens.tampered()));
+        String bearer="Bearer "+JwtTestTokens.role("CUSTOMER");
+        var result=send("POST","/api/orders/checkout","{}", "Authorization",bearer,"Idempotency-Key","checkout");
+        assertThat(result.statusCode()).isEqualTo(200);assertThat(LAST_REQUEST.get().body()).isEqualTo("{}");
+        int prior=DOWNSTREAM_REQUESTS.get();
+        for(String path:java.util.List.of("/api/orders/internal","/api/orders/internal/confirm","/api/inventory/internal/reservations/abort")){
+            var blocked=send("POST",path,"{}","Authorization",bearer);assertThat(blocked.statusCode()).isEqualTo(403);
+        }
+        assertThat(DOWNSTREAM_REQUESTS.get()).isEqualTo(prior);
     }
 
     @BeforeEach

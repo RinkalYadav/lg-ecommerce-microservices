@@ -1,0 +1,59 @@
+package com.lg.ecommerce.order.integration;
+import com.lg.ecommerce.order.dto.*;
+import com.lg.ecommerce.order.enums.*;
+import com.lg.ecommerce.order.orchestration.*;
+import com.lg.ecommerce.order.service.OrderKeys;
+import com.lg.ecommerce.order.exception.OrderException;
+import java.util.*;
+import java.util.concurrent.*;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+public abstract class AbstractOrderConcurrencyCases extends OrderTestSupport {
+ <T> List<T> parallel(List<Callable<T>> work)throws Exception{
+  var pool=Executors.newFixedThreadPool(work.size());var ready=new CountDownLatch(work.size());var start=new CountDownLatch(1);
+  try{var futures=new ArrayList<Future<T>>();for(var c:work)futures.add(pool.submit(()->{ready.countDown();if(!start.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Latch timeout");return c.call();}));
+   assertTrue(ready.await(10,TimeUnit.SECONDS));start.countDown();var results=new ArrayList<T>();for(var f:futures)results.add(f.get(60,TimeUnit.SECONDS));return results;
+  }finally{start.countDown();pool.shutdownNow();}
+ }
+ @Test void sameCheckoutKey()throws Exception{
+  List<Integer> r = parallel(List.of(()->callStatus(()->checkout("same")),()->callStatus(()->checkout("same"))));
+  assertTrue(r.stream().allMatch(s->s==201||s==202));assertEquals(1,orders.count());assertEquals(1,operations.count());assertEquals(1,RESERVE_MUTATIONS.get());assertEquals(2,held());
+ }
+ @Test void differentKeysSameCart()throws Exception{
+  List<Integer> r = parallel(List.of(()->callStatus(()->checkout("one")),()->callStatus(()->checkout("two"))));
+  assertEquals(1,Collections.frequency(r,201));assertEquals(1,Collections.frequency(r,409));assertEquals(1,orders.count());assertEquals(1,RESERVE_MUTATIONS.get());
+ }
+ @Test void uniqueNumbersAcrossCustomers()throws Exception{
+  var a=principal(11,"a@example.test","CUSTOMER");var b=principal(12,"b@example.test","CUSTOMER");var req=request();
+  var ids=parallel(List.of(()->number(service.checkout(a,req,"one")),()->number(service.checkout(b,req,"one"))));
+  assertEquals(2,new HashSet<>(ids).size());assertEquals(2,orders.count());assertEquals(2,RESERVE_MUTATIONS.get());
+ }
+ @Test void concurrentCancel()throws Exception{
+  String n=number(checkout("one"));List<Integer> r = parallel(List.of(()->callStatus(()->service.cancel(customer,n)),()->callStatus(()->service.cancel(customer,n))));
+  assertTrue(r.stream().allMatch(s->s==200||s==202));assertEquals(OrderStatus.CANCELLED,state(n));assertEquals(1,RELEASE_MUTATIONS.get());assertEquals(0,held());
+ }
+ @Test void cancellationVersusExpiry()throws Exception{
+  String n=number(checkout("one"));advance(901);long id=localId(n);
+  parallel(List.of(()->{schedules.runExpiry();return 0;},()->callStatus(()->service.cancel(customer,n))));
+  assertEquals(OrderStatus.EXPIRED,state(n));assertEquals(0,held());assertEquals(0,CONFIRM_MUTATIONS.get());
+ }
+ @Test void competingRecoveryWorkers()throws Exception{
+  long id=persistOnly("one");var old=tx.claim(id).orElseThrow();advance(31);
+  parallel(List.of(()->{worker.drive(id);return 0;},()->{worker.drive(id);return 0;}));
+  assertEquals(1,RESERVE_MUTATIONS.get());assertEquals(OrderStatus.PENDING_PAYMENT,orders.findById(id).orElseThrow().status);assertThrows(LostClaimException.class,()->tx.next(id,old));
+ }
+ @Test void staleClaimCannotUpdateState()throws Exception{
+  long id=persistOnly("one");var first=tx.claim(id).orElseThrow();advance(31);var second=tx.claim(id).orElseThrow();
+  assertNotEquals(first,second);assertThrows(LostClaimException.class,()->tx.reservationRejected(id,first));tx.yield(id,second);worker.drive(id);assertEquals(1,RESERVE_MUTATIONS.get());
+ }
+ @Test void databaseDuplicateOrderNumberRollsBack(){
+  var first=checkout("collision");String n=number(first);var req=request();
+  var duplicate=new com.lg.ecommerce.order.entity.CustomerOrder(n,99,999,9,req.expectedTotalAmount(),"INR",new com.lg.ecommerce.order.entity.DeliveryAddress(req.shippingAddress()),java.time.Instant.now());
+  assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->orders.saveAndFlush(duplicate));
+  assertEquals(1,orders.count());assertEquals(1,operations.count());assertEquals(1,reservations.count());assertEquals(1,RESERVE_MUTATIONS.get());
+ }
+ @Test void durableTextResponseReplay(){
+  var r=checkout("replay");assertEquals(201,r.status());assertTrue(r.json().length()>255);
+  var op=operations.findAll().get(0);assertEquals(r.json(),op.responseSnapshot);assertEquals(r,checkout("replay"));assertEquals(1,RESERVE_MUTATIONS.get());
+ }
+}

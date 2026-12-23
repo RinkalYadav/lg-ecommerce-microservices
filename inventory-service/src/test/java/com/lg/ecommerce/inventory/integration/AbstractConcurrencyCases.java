@@ -66,4 +66,17 @@ abstract class AbstractConcurrencyCases extends InventoryTestSupport{
         List<Callable<Integer>> calls=new ArrayList<>();for(int i=0;i<6;i++)calls.add(()->tx.expire(id)?200:204);
         assertEquals(1,Collections.frequency(parallel(calls),200));stock(10,0);assertEquals(1,movement(StockMovementType.RESERVATION_EXPIRED));assertEquals(ReservationStatus.EXPIRED,inventory.reservation(id,ORDER).status());
     }
+    @Test void concurrentReserveAndAbortSameKey()throws Exception{
+        init(10);var request=new com.lg.ecommerce.inventory.dto.request.ReserveRequest(101L,2,"race-abort",25L);
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        var ready=new java.util.concurrent.CountDownLatch(2);var go=new java.util.concurrent.CountDownLatch(1);
+        try{
+            var a=pool.submit(()->{ready.countDown();go.await();return inventory.reserve(request,"race-abort",ORDER);});
+            var b=pool.submit(()->{ready.countDown();go.await();return inventory.abortReservation(request,"race-abort",ORDER);});
+            assertTrue(ready.await(5,java.util.concurrent.TimeUnit.SECONDS));go.countDown();
+            var ra=a.get(20,java.util.concurrent.TimeUnit.SECONDS);var rb=b.get(20,java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(ra,rb);assertTrue(ra.status()==201||ra.status()==409);
+            stock(10,ra.status()==201?2:0);assertEquals(ra.status()==201?1:0,reservations.count());
+        }finally{go.countDown();pool.shutdownNow();}
+    }
 }

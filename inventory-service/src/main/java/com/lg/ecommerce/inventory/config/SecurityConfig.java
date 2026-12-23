@@ -35,6 +35,7 @@ public class SecurityConfig {
           .authorizeHttpRequests(a->a.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll().requestMatchers(allowed).permitAll()
              .requestMatchers(HttpMethod.POST,"/api/inventory/internal/reservations").hasAuthority("inventory:reserve")
              .requestMatchers(HttpMethod.POST,"/api/inventory/internal/reservations/{id}/confirm").hasAuthority("inventory:confirm")
+             .requestMatchers(HttpMethod.POST,"/api/inventory/internal/reservations/abort").hasAuthority("inventory:release")
              .requestMatchers(HttpMethod.POST,"/api/inventory/internal/reservations/{id}/release").hasAuthority("inventory:release")
              .requestMatchers(HttpMethod.GET,"/api/inventory/internal/reservations/{id}").hasAuthority("inventory:read")
              .requestMatchers("/api/inventory/internal/**").denyAll()
