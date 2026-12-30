@@ -89,3 +89,67 @@ replication or high availability.
 LG-159 introduces Kafka infrastructure only.
 Spring Kafka integration will be implemented in
 subsequent tasks.
+
+## LG-160 — Spring Kafka Producer
+
+The Order Service contains a learning Kafka producer
+using Spring Boot auto-configuration and KafkaTemplate.
+
+### Dependencies
+
+- spring-boot-starter-kafka
+- spring-kafka-test (test scope)
+
+### Topic
+
+- Name: lg160-producer-test
+- Partitions: 3
+- Replication factor: 1
+
+Create the topic manually:
+
+```powershell
+.\bin\windows\kafka-topics.bat --bootstrap-server 127.0.0.1:9092 --create --if-not-exists --topic lg160-producer-test --partitions 3 --replication-factor 1
+```
+
+### Producer configuration
+
+- String key and value serializers
+- acks=all
+- Producer idempotence enabled
+- Delivery timeout: 15000 ms
+- Request timeout: 5000 ms
+- Maximum blocking time: 5000 ms
+- Linger: 5 ms
+- Batch size: 16384 bytes
+
+### Development APIs
+
+POST /api/orders/dev/kafka/publish
+
+POST /api/orders/dev/kafka/publish-json
+
+These endpoints require the dev profile, explicit
+activation, an authorized customer account and a
+local connection.
+
+They are blocked at API Gateway and disabled by default.
+
+### Testing
+
+```powershell
+mvn -f order-service/pom.xml clean test
+mvn -f api-gateway/pom.xml clean test
+```
+
+### Limitations
+
+- Local single-broker infrastructure only.
+- No production event publishing.
+- No production Kafka consumers.
+- Producer idempotence is not business-level
+  exactly-once processing.
+- An HTTP timeout does not prove that a record
+  was never appended.
+- Existing checkout and payment business operations
+  do not depend on Kafka.

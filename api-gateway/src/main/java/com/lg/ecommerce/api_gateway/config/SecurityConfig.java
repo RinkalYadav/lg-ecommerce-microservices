@@ -95,6 +95,10 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/api/inventory/internal", "/api/inventory/internal/**",
                                 "/api/products/internal", "/api/products/internal/**", "/api/orders/internal", "/api/orders/internal/**", "/api/cart/internal", "/api/cart/internal/**", "/api/payments/internal", "/api/payments/internal/**").denyAll()
+                        .requestMatchers(
+                                "/api/orders/dev/kafka",
+                                "/api/orders/dev/kafka/**"
+                        ).denyAll()
                         .requestMatchers(publicEndpoints).permitAll()
 
 // Prevent external access to internal Eureka routes
