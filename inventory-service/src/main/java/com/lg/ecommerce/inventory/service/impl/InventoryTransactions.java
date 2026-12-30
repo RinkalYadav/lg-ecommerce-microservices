@@ -24,6 +24,8 @@ import org.slf4j.*;
 
 @Service
 public class InventoryTransactions {
+    private final com.lg.ecommerce.inventory.events.OutboxWriter eventOutbox;
+    @Value("${events.topic.inventory:lg.inventory.v1}") private String inventoryTopic;
     private final InventoryRepository inventories;
     private final StockReservationRepository reservations;
     private final StockMovementRepository movements;
@@ -34,10 +36,10 @@ public class InventoryTransactions {
     private final MeterRegistry meters;
     private static final Logger log=LoggerFactory.getLogger(InventoryTransactions.class);
     public InventoryTransactions(InventoryRepository inventories,StockReservationRepository reservations,StockMovementRepository movements,
-        InventoryOperationRepository operations,ObjectMapper json,Clock clock,MeterRegistry meters,
+        InventoryOperationRepository operations,ObjectMapper json,Clock clock,MeterRegistry meters,com.lg.ecommerce.inventory.events.OutboxWriter eventOutbox,
         @Value("${inventory.max-quantity:1000000}") int max,@Value("${inventory.reservation.expiration-minutes:15}") int ttl){
         if(max<1||max>1000000000||ttl<1||ttl>1440)throw new IllegalArgumentException("Invalid inventory configuration");
-        this.inventories=inventories;this.reservations=reservations;this.movements=movements;this.operations=operations;this.json=json;this.clock=clock;this.max=max;this.ttl=ttl;this.meters=meters;
+        this.eventOutbox=eventOutbox;this.inventories=inventories;this.reservations=reservations;this.movements=movements;this.operations=operations;this.json=json;this.clock=clock;this.max=max;this.ttl=ttl;this.meters=meters;
     }
     public LocalDateTime now(){return LocalDateTime.ofInstant(clock.instant(),ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MICROS);}
     public void quantity(int q,boolean zero){if(q<(zero?0:1)||q>max)throw InventoryException.bad("Invalid stock quantity");}
@@ -52,7 +54,18 @@ public class InventoryTransactions {
         });
     }
     private void movement(Inventory i,StockMovementType type,int qty,int oldTotal,int oldReserved,String reference,UUID reservation,String actor,String reason,LocalDateTime at){
-        movements.save(new StockMovement(i,type,qty,oldTotal,oldReserved,reference,reservation,actor,reason,at));
+        var movement=movements.save(new StockMovement(i,type,qty,oldTotal,oldReserved,reference,reservation,actor,reason,at));
+        var data=new LinkedHashMap<String,Object>();
+        data.put("productId",i.getProductId()); data.put("movementType",type.name()); data.put("quantity",qty);
+        data.put("previousTotal",oldTotal); data.put("previousReserved",oldReserved);
+        data.put("total",i.getTotalQuantity()); data.put("reserved",i.getReservedQuantity()); data.put("available",i.getAvailableQuantity());
+        if(reservation!=null)data.put("reservationId",reservation.toString());
+        // Only a canonical order reservation reference is included, never free-form reason/actor.
+        if(reference!=null&&reference.matches("LG-[0-9]{8}-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}-[0-9]+"))
+            data.put("orderNumber",reference.substring(0,48));
+        String key=Long.toString(i.getProductId());
+        eventOutbox.append(movement.getMovementId(),inventoryTopic,"InventoryChanged",key,key,
+            data.getOrDefault("orderNumber",key).toString(),data);
         committed(type.name().toLowerCase(Locale.ROOT));
     }
     private OperationReply response(int status,Object body){return new OperationReply(status,json.writeValueAsString(body));}

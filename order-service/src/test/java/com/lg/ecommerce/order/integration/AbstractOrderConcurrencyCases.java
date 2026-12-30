@@ -56,4 +56,32 @@ public abstract class AbstractOrderConcurrencyCases extends OrderTestSupport {
   var r=checkout("replay");assertEquals(201,r.status());assertTrue(r.json().length()>255);
   var op=operations.findAll().get(0);assertEquals(r.json(),op.responseSnapshot);assertEquals(r,checkout("replay"));assertEquals(1,RESERVE_MUTATIONS.get());
  }
+
+@org.springframework.beans.factory.annotation.Autowired com.lg.ecommerce.order.events.EventProcessor eventProcessor;
+ @org.springframework.beans.factory.annotation.Autowired com.lg.ecommerce.order.events.ProcessedEventRepository eventReceipts;
+ @org.springframework.beans.factory.annotation.Autowired com.lg.ecommerce.order.events.OutboxRepository eventRows;
+ @org.springframework.beans.factory.annotation.Autowired com.lg.ecommerce.order.events.OutboxWriter eventWriter;
+ @org.springframework.beans.factory.annotation.Autowired org.springframework.transaction.support.TransactionTemplate eventTransactions;
+ @Test void concurrentKafkaDuplicateIsAtomic()throws Exception{
+  String id=UUID.randomUUID().toString();
+  String payload=JSON.writeValueAsString(Map.of("eventId",id,"eventType","PRODUCER_TEST","message","concurrency","timestamp",java.time.Instant.now().toString()));
+  var record=new org.apache.kafka.clients.consumer.ConsumerRecord<String,String>("lg160-producer-test",0,0,"key",payload);
+  var outcomes=parallel(List.<Callable<Boolean>>of(()->{try{eventProcessor.learning(record);return true;}catch(RuntimeException e){for(Throwable t=e;t!=null;t=t.getCause()){if(t instanceof org.springframework.dao.DataIntegrityViolationException||t instanceof org.hibernate.exception.ConstraintViolationException)return false;}throw e;}},
+    ()->{try{eventProcessor.learning(record);return true;}catch(RuntimeException e){for(Throwable t=e;t!=null;t=t.getCause()){if(t instanceof org.springframework.dao.DataIntegrityViolationException||t instanceof org.hibernate.exception.ConstraintViolationException)return false;}throw e;}}));
+  assertTrue(outcomes.contains(true));
+  eventProcessor.learning(record); // retry after a unique-key loser
+  assertTrue(eventReceipts.findById("learning:"+id).isPresent());
+  assertEquals(1,eventReceipts.findAll().stream().filter(x->x.eventId.equals(id)).count());
+ }
+ @Test void outboxRollbackAndFailedCheckoutDoesNotEmitOrderCreated(){
+  UUID id=UUID.randomUUID();
+  assertThrows(IllegalStateException.class,()->eventTransactions.executeWithoutResult(s->{
+    eventWriter.append(id,"lg.orders.v1","OrderCreated","rollback","rollback","rollback",Map.of("test",true));
+    throw new IllegalStateException("rollback");
+  }));
+  assertFalse(eventRows.existsByEventId(id.toString()));
+  OUT_OF_STOCK.set(true);
+  assertEquals(409,assertThrows(com.lg.ecommerce.order.exception.OrderException.class,()->checkout("s9-no-stock")).status());
+  assertTrue(eventRows.findAll().stream().noneMatch(row->row.eventType.equals("OrderCreated")&&orders.findByOrderNumber(row.aggregateId).isPresent()));
+ }
 }

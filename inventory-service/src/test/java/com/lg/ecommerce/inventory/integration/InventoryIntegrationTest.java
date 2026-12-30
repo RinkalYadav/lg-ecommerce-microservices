@@ -178,4 +178,17 @@ class InventoryIntegrationTest extends InventoryTestSupport {
           {"productId":101,"quantity":1,"referenceId":"no","requesterId":25}
           """)).andExpect(status().isForbidden());
     }
+
+@org.springframework.beans.factory.annotation.Autowired
+    com.lg.ecommerce.inventory.events.OutboxRepository eventRows;
+    @Test void reservationFactsDoNotDuplicateDeduction(){
+        long before=eventRows.count();
+        init(10);
+        UUID id=reserve(3,"s9-stock","reserve-s9");
+        assertEquals(200,inventory.transition(id,true,"confirm-s9",ORDER).status());
+        assertEquals(200,inventory.transition(id,true,"confirm-s9-other",ORDER).status());
+        stock(7,0);
+        assertEquals(before+3,eventRows.count()); // initialize, reserve, one deduction
+        assertEquals(1,movement(StockMovementType.STOCK_DEDUCTED));
+    }
 }

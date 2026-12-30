@@ -32,7 +32,7 @@ public class PaymentWorker{
     var candidates=gateway.payments(p.providerOrderId());var captured=candidates.stream().filter(r->r.captured()&&Set.of("captured","refunded").contains(r.status())).toList();
     if(captured.size()>1)throw PaymentException.conflict("Multiple provider captures require review");
     if(!captured.isEmpty())tx.observe(id,gateway.fetchPayment(captured.get(0).id()));
-    else for(var ref:candidates)if("authorized".equals(ref.status()))tx.observe(id,ref);
+    else {for(var ref:candidates){if("authorized".equals(ref.status()))tx.observe(id,ref);else if("failed".equals(ref.status())){var verified=gateway.fetchPayment(ref.id());if(!ref.id().equals(verified.id()))throw PaymentException.conflict("Payment association mismatch");tx.observe(id,verified);}}}
     p=tx.read(id);
    }
    if(p.capturedAt()!=null){
