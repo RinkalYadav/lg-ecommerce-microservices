@@ -19,8 +19,10 @@ public class PaymentTx{
  public record RefundView(long id,String refundNumber,View payment,long amountMinor,String reasonCode,RefundStatus status,String providerRefundId,boolean started,boolean orderNotified,Instant createdAt,Instant completedAt,String claimToken){}
  public record Op(long paymentId,Long refundId){}
  public record Event(long id,String type,String orderId,String paymentId,String refundId,String token){}
+ private final com.lg.ecommerce.payment.events.OutboxWriter eventOutbox;
+ @org.springframework.beans.factory.annotation.Value("${events.topic.payments:lg.payments.v1}") private String paymentTopic;
  private final PaymentRepository payments;private final RefundRepository refunds;private final OperationRepository ops;private final HistoryRepository history;private final WebhookRepository events;private final PaymentSettings settings;private final Clock clock;private final io.micrometer.core.instrument.MeterRegistry meters;
- public PaymentTx(PaymentRepository p,RefundRepository r,OperationRepository o,HistoryRepository h,WebhookRepository e,PaymentSettings s,Clock c,io.micrometer.core.instrument.MeterRegistry m){payments=p;refunds=r;ops=o;history=h;events=e;settings=s;clock=c;meters=m; m.gauge("payment.recovery.backlog",payments,x->x.countByNextAttemptAtIsNotNull());}
+ public PaymentTx(PaymentRepository p,RefundRepository r,OperationRepository o,HistoryRepository h,WebhookRepository e,PaymentSettings s,Clock c,io.micrometer.core.instrument.MeterRegistry m,com.lg.ecommerce.payment.events.OutboxWriter eventOutbox){this.eventOutbox=eventOutbox;payments=p;refunds=r;ops=o;history=h;events=e;settings=s;clock=c;meters=m; m.gauge("payment.recovery.backlog",payments,x->x.countByNextAttemptAtIsNotNull());}
  private Instant now(){return clock.instant();}
  private Instant retry(int n){return now().plusMillis(Math.min(300000L,settings.retryMs()*(1L<<Math.min(6,Math.max(0,n)))));}
  private Payment lock(long id){return payments.lock(id).orElseThrow(()->PaymentException.missing("Payment not found"));}
@@ -55,8 +57,19 @@ public class PaymentTx{
   var p=lock(id);if(!Objects.equals(p.providerOrderId,r.orderId())||p.amountMinor!=r.amount()||!p.currency.equals(r.currency()))throw PaymentException.conflict("Provider payment mismatch");
   if(r.captured()&&Set.of("captured","refunded").contains(r.status())){
    if(p.providerPaymentId!=null&&!p.providerPaymentId.equals(r.id()))throw PaymentException.conflict("Conflicting provider payment reference");
-   if(p.capturedAt==null){p.providerPaymentId=r.id();p.capturedAt=now();status(p,PaymentStatus.SUCCESS,"PROVIDER_CAPTURE_VERIFIED");p.settlementStatus=r.refunded()>0?SettlementStatus.RECOVERY_REQUIRED:SettlementStatus.PENDING;p.recoveryReason=r.refunded()>0?"EXTERNAL_REFUND_REVIEW":null;p.nextAttemptAt=now();}
-  }else if(p.capturedAt==null){if(!p.reservationExpiresAt.isAfter(now()))status(p,PaymentStatus.EXPIRED,"RESERVATION_DEADLINE");else if("authorized".equals(r.status())&&p.status!=PaymentStatus.AUTHORIZED)status(p,PaymentStatus.AUTHORIZED,"PROVIDER_AUTHORIZED");}
+   if(p.capturedAt==null){p.providerPaymentId=r.id();p.capturedAt=now();status(p,PaymentStatus.SUCCESS,"PROVIDER_CAPTURE_VERIFIED");p.settlementStatus=r.refunded()>0?SettlementStatus.RECOVERY_REQUIRED:SettlementStatus.PENDING;p.recoveryReason=r.refunded()>0?"EXTERNAL_REFUND_REVIEW":null;p.nextAttemptAt=now();
+    paymentEvent(p,r,"PaymentSucceeded");
+   }
+  }else if(p.capturedAt==null){
+   // A verified failed attempt is durable as an event, not a terminal order failure.
+   if("failed".equals(r.status())&&!r.captured())paymentEvent(p,r,"PaymentFailed");
+if(!p.reservationExpiresAt.isAfter(now()))status(p,PaymentStatus.EXPIRED,"RESERVATION_DEADLINE");else if("authorized".equals(r.status())&&p.status!=PaymentStatus.AUTHORIZED)status(p,PaymentStatus.AUTHORIZED,"PROVIDER_AUTHORIZED");}
+ }
+ private void paymentEvent(Payment p,PaymentRef r,String type){
+  UUID id=UUID.nameUUIDFromBytes(("s9:"+p.paymentNumber+":"+r.id()+":"+type).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  eventOutbox.append(id,paymentTopic,type,p.paymentNumber,p.orderNumber,p.orderNumber,
+    Map.of("orderNumber",p.orderNumber,"paymentNumber",p.paymentNumber,"customerId",p.customerId,"amount",p.amount.toPlainString(),
+      "currency",p.currency,"outcome",type.equals("PaymentSucceeded")?"CAPTURE_VERIFIED":"ATTEMPT_FAILED"));
  }
  @Transactional public View settlement(long id,String token,String result){
   var p=claimed(id,token);if(p.capturedAt==null)throw PaymentException.conflict("Capture not verified");

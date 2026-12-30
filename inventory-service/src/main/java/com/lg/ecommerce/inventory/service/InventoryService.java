@@ -44,11 +44,24 @@ public class InventoryService {
         if(key==null||!key.matches("[A-Za-z0-9._:-]{1,128}"))throw InventoryException.bad("Invalid Idempotency-Key");
         return new Key(type,actor,hash(key),hash(json.writeValueAsString(body)));
     }
-    private OperationReply execute(Key key,Supplier<OperationReply> action){
-        try{return tx.execute(key,action);}
-        catch(DataIntegrityViolationException e){
-            // execute has returned through the transaction interceptor and rolled back.
-            return tx.replay(key).orElseThrow(()->InventoryException.conflict("Duplicate resource or database constraint conflict"));
+    private OperationReply execute(Key key, Supplier<OperationReply> action) {
+        try {
+            return tx.execute(key, action);
+        } catch (DataIntegrityViolationException e) {
+
+            var replay = tx.replay(key);
+
+            if (replay.isPresent()) {
+                return replay.get();
+            }
+
+            org.slf4j.LoggerFactory.getLogger(InventoryService.class)
+                    .error("DATABASE ROOT CAUSE: {}",
+                            e.getMostSpecificCause().getMessage());
+
+            throw InventoryException.conflict(
+                    "Duplicate resource or database constraint conflict"
+            );
         }
     }
     private Inventory inventory(long id){positive(id);return inventories.findByProductId(id).orElseThrow(()->InventoryException.missing("Inventory not found"));}

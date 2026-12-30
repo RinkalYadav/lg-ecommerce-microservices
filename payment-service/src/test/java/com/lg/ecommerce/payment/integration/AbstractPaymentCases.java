@@ -32,4 +32,21 @@ abstract class AbstractPaymentCases{
  @Test void concurrentRefunds()throws Exception{var p=tx.read(capture("COMPLETED"));ExecutorService pool=Executors.newFixedThreadPool(2);try{CountDownLatch gate=new CountDownLatch(1);List<Future<Boolean>> futures=new ArrayList<>();for(int i=0;i<2;i++){String key="k"+i;futures.add(pool.submit(()->{gate.await();try{tx.requestRefund(p.paymentNumber(),8,key,key,6000,"ADMIN_APPROVED");return true;}catch(RuntimeException e){return false;}}));}gate.countDown();int successes=0;for(var f:futures)if(f.get(15,TimeUnit.SECONDS))successes++;assertEquals(1,successes);assertEquals(6000,tx.read(p.id()).committedMinor());assertEquals(1,refunds.count());}finally{pool.shutdownNow();}}
  @Test void durableEventDedup(){long id=tx.event("eventA","payment.captured","hashA","order_mock","pay_mock",null);assertEquals(id,tx.event("eventA","payment.captured","hashA","order_mock","pay_mock",null));assertThrows(PaymentException.class,()->tx.event("eventA","payment.captured","hashB","order_mock","pay_mock",null));assertEquals(1,events.count());}
  @Test void automaticRefund(){long id=create();var p=tx.claim(id).orElseThrow();tx.start(id,p.claimToken());p=tx.attach(id,p.claimToken(),new OrderRef("order_mock",p.paymentNumber(),10000,"INR","created"),"rzp_test_mock");tx.observe(id,new PaymentRef("pay_mock","order_mock",10000,"INR","captured",true,0));tx.settlement(id,p.claimToken(),"REFUND_REQUIRED");assertEquals(tx.automaticRefund(id,p.claimToken()),tx.automaticRefund(id,p.claimToken()));assertEquals(10000,tx.read(id).committedMinor());}
+
+@Autowired com.lg.ecommerce.payment.events.OutboxRepository eventRows;
+ @Test void verifiedPaymentFactsPersistAndDeduplicate(){
+  long id=create();var p=tx.claim(id).orElseThrow();tx.start(id,p.claimToken());
+  p=tx.attach(id,p.claimToken(),new OrderRef("order_mock",p.paymentNumber(),10000,"INR","created"),"rzp_test_mock");
+  var failed=new PaymentRef("pay_failed","order_mock",10000,"INR","failed",false,0);
+  tx.observe(id,failed);tx.observe(id,failed);
+  assertNull(tx.read(id).capturedAt());
+  var good=new PaymentRef("pay_captured","order_mock",10000,"INR","captured",true,0);
+  tx.observe(id,good);tx.observe(id,good);
+  String paymentNumber=p.paymentNumber();
+  var facts=eventRows.findAll().stream().filter(x->paymentNumber.equals(x.aggregateId)).toList();
+  assertEquals(2,facts.size());
+  assertEquals(Set.of("PaymentSucceeded","PaymentFailed"),facts.stream().map(x->x.eventType).collect(java.util.stream.Collectors.toSet()));
+  assertEquals(PaymentStatus.SUCCESS,tx.read(id).status());
+  assertTrue(facts.stream().allMatch(x->x.messageKey.equals(number)&&"PENDING".equals(x.status)));
+ }
 }

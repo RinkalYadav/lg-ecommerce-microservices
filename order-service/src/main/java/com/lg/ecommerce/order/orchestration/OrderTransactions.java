@@ -18,9 +18,11 @@ import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.ObjectMapper;
 @Service
 public class OrderTransactions {
+ private final com.lg.ecommerce.order.events.OutboxWriter eventOutbox;
+ @org.springframework.beans.factory.annotation.Value("${events.topic.orders:lg.orders.v1}") private String orderTopic;
  private final OrderRepository orders;private final OperationRepository operations;private final OrderSettings settings;private final Clock clock;private final ObjectMapper json;private final MeterRegistry meters;
- public OrderTransactions(OrderRepository orders,OperationRepository operations,OrderSettings settings,Clock clock,ObjectMapper json,MeterRegistry meters){
-  this.orders=orders;this.operations=operations;this.settings=settings;this.clock=clock;this.json=json;this.meters=meters;
+ public OrderTransactions(OrderRepository orders,OperationRepository operations,OrderSettings settings,Clock clock,ObjectMapper json,MeterRegistry meters,com.lg.ecommerce.order.events.OutboxWriter eventOutbox){
+  this.eventOutbox=eventOutbox;this.orders=orders;this.operations=operations;this.settings=settings;this.clock=clock;this.json=json;this.meters=meters;
  }
  public record Existing(long id,OperationReply reply,boolean processing){}
  private Instant now(){return clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);}
@@ -196,6 +198,11 @@ public class OrderTransactions {
    var result=reply(action==WorkAction.RESERVE?201:409,o,action==WorkAction.RESERVE?"Order created. Stock reserved pending payment.":"Checkout failed; all reservation holds resolved. Refresh cart before retrying.");
    op.responseStatus=result.status();op.responseSnapshot=result.json();op.updatedAt=now();
    afterCommit("order.checkout.result","result",action==WorkAction.RESERVE?"success":"failure");
+  }
+  if(action==WorkAction.RESERVE||action==WorkAction.CONFIRM||action==WorkAction.CANCEL||action==WorkAction.EXPIRE){
+   String type=switch(action){case RESERVE->"OrderCreated";case CONFIRM->"OrderConfirmed";case CANCEL->"OrderCancelled";case EXPIRE->"OrderExpired";default->throw new IllegalStateException();};
+   eventOutbox.append(UUID.randomUUID(),orderTopic,type,o.orderNumber,o.orderNumber,o.orderNumber,
+      Map.of("orderNumber",o.orderNumber,"customerId",o.customerId,"amount",o.totalAmount.toPlainString(),"currency",o.currency,"status",o.status.name()));
   }
   o.workAction=null;o.claimToken=null;o.leaseUntil=null;o.nextAttemptAt=null;o.retries=0;return true;
  }
