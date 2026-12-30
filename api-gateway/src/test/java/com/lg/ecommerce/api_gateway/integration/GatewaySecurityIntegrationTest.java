@@ -683,5 +683,27 @@ class GatewaySecurityIntegrationTest {
                 "Bearer " + JwtTestTokens.tampered()
         ));
     }
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/api/orders/dev/kafka",
+            "/api/orders/dev/kafka/publish",
+            "/api/orders/dev/kafka/publish-json"
+    })
+    void kafkaDevelopmentRoutesBlocked(String path)
+            throws Exception {
 
+        var response = send(
+                "POST",
+                path,
+                """
+                {"message":"Gateway must block this"}
+                """,
+                "Authorization",
+                "Bearer " + JwtTestTokens.role("CUSTOMER")
+        );
+
+        assertThat(response.statusCode()).isEqualTo(403);
+
+        assertThat(DOWNSTREAM_REQUESTS.get()).isZero();
+    }
 }

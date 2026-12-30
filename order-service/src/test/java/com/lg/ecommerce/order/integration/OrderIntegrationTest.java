@@ -133,4 +133,17 @@ class OrderIntegrationTest extends OrderTestSupport {
   assertEquals("REFUND_REQUIRED",tx.acceptCapture(n,"PAY-00000000000000000000000000000002",customer.id(),context.amount(),context.currency()).result());assertEquals(1,CONFIRM_MUTATIONS.get());
   assertEquals("RECORDED",tx.recordRefund(n,payment,customer.id(),context.amount(),context.currency()));assertEquals(PaymentStatus.REFUNDED,tx.paymentContext(n).paymentStatus());assertEquals(1,CONFIRM_MUTATIONS.get());
  }
+
+ @Test
+ void kafkaDevelopmentEndpointDisabledByDefault()
+         throws Exception {
+
+  mvc.perform(
+          auth(post("/api/orders/dev/kafka/publish"))
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content("""
+                        {"message":"Must not publish"}
+                        """)
+  ).andExpect(status().isNotFound());
+ }
 }

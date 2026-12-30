@@ -29,10 +29,26 @@ public class SecurityConfig{
         if(docs&&ui){paths.add(p.matcher(HttpMethod.GET,"/swagger-ui.html"));paths.add(p.matcher(HttpMethod.GET,"/swagger-ui/**"));}
         var allowed=new OrRequestMatcher(paths);
         var internal=new OrRequestMatcher(p.matcher("/api/orders/internal"),p.matcher("/api/orders/internal/**"));
+        var devKafka = new OrRequestMatcher(
+                p.matcher(
+                        HttpMethod.POST,
+                        "/api/orders/dev/kafka/publish"
+                ),
+                p.matcher(
+                        HttpMethod.POST,
+                        "/api/orders/dev/kafka/publish-json"
+                )
+        );
+
+        RequestMatcher devKafkaAsync = request ->
+                request.getDispatcherType() == DispatcherType.ASYNC
+                        && devKafka.matches(request);
         http.csrf(AbstractHttpConfigurer::disable).formLogin(AbstractHttpConfigurer::disable).httpBasic(AbstractHttpConfigurer::disable).logout(AbstractHttpConfigurer::disable)
           .requestCache(AbstractHttpConfigurer::disable).sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS)).authenticationManager(manager)
           .authorizeHttpRequests(a->a.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll().requestMatchers(allowed).permitAll()
              .requestMatchers(internal).hasAuthority("TRUSTED_INTERNAL")
+                  .requestMatchers(devKafkaAsync).permitAll()
+                  .requestMatchers(devKafka).hasRole("CUSTOMER")
              .requestMatchers(HttpMethod.GET,"/api/orders","/api/orders/test","/api/orders/{orderNumber}","/api/orders/{orderNumber}/history","/actuator/info").hasRole("CUSTOMER")
              .requestMatchers(HttpMethod.POST,"/api/orders/checkout","/api/orders/{orderNumber}/cancel").hasRole("CUSTOMER")
              .anyRequest().denyAll()).exceptionHandling(e->e.authenticationEntryPoint((r,s,x)->AuthenticationFilter.error(s,401)).accessDeniedHandler((r,s,x)->AuthenticationFilter.error(s,403)))
