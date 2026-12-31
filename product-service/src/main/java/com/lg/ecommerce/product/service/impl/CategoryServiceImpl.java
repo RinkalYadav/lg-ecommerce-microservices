@@ -11,6 +11,7 @@ import com.lg.ecommerce.product.service.CategoryService;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import com.lg.ecommerce.product.cache.CatalogRevision;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 
@@ -19,16 +20,20 @@ import java.util.List;
 public class CategoryServiceImpl implements CategoryService {
     private final CategoryRepository categories;
     private final ProductRepository products;
+    private final CatalogRevision revision;
 
-    public CategoryServiceImpl(CategoryRepository categories, ProductRepository products) {
+    public CategoryServiceImpl(CategoryRepository categories, ProductRepository products, CatalogRevision revision) {
         this.categories = categories;
         this.products = products;
+        this.revision = revision;
     }
 
     @Override @Transactional @PreAuthorize("hasRole('ADMIN')")
     public CategoryResponse create(CategoryRequest request) {
         if (categories.existsByNormalizedName(Category.normalize(request.name()))) throw new DuplicateCategoryException();
-        return CatalogMapper.category(categories.saveAndFlush(new Category(request.name(), request.description())));
+        CategoryResponse result = CatalogMapper.category(categories.saveAndFlush(new Category(request.name(), request.description())));
+        revision.changed();
+        return result;
     }
 
     @Override @Transactional @PreAuthorize("hasRole('ADMIN')")
@@ -36,7 +41,9 @@ public class CategoryServiceImpl implements CategoryService {
         Category category = locked(id);
         if (categories.existsByNormalizedNameAndIdNot(Category.normalize(request.name()), id)) throw new DuplicateCategoryException();
         category.update(request.name(), request.description());
-        return CatalogMapper.category(categories.saveAndFlush(category));
+        CategoryResponse result = CatalogMapper.category(categories.saveAndFlush(category));
+        revision.changed();
+        return result;
     }
 
     @Override @Transactional @PreAuthorize("hasRole('ADMIN')")
@@ -45,6 +52,7 @@ public class CategoryServiceImpl implements CategoryService {
         if (products.existsByCategory_IdAndStatusNot(id, ProductStatus.DELETED)) throw new CategoryInUseException();
         category.deactivate();
         categories.saveAndFlush(category);
+        revision.changed();
     }
 
     @Override

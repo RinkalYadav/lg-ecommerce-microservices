@@ -80,6 +80,7 @@ public abstract class OrderTestSupport {
      "items",PRODUCTS.get().stream().map(id->Map.of("productId",id,"requestedQuantity",2,"available",true,"status","AVAILABLE")).toList()));return;
   }
   if(path.matches("/api/products/[0-9]+")){
+   if (!"no-cache".equals(e.getRequestHeaders().getFirst("Cache-Control"))) {send(e,400,Map.of());return;}
    delay("product");PRODUCT_CALLS.incrementAndGet();long id=Long.parseLong(path.substring(path.lastIndexOf('/')+1));
    if(HIDDEN.contains(id)){send(e,404,Map.of());return;}if(BAD_PRODUCT.get()){send(e,200,Map.of("id",id));return;}
    send(e,200,Map.of("id",id,"name","LG "+id,"sku","SKU-"+id,"sellerId",16,"price",PRICES.getOrDefault(id,new BigDecimal("100.00")),"currency",CURRENCY.get(),"status","ACTIVE","category",Map.of("id",1,"name","Test")));return;

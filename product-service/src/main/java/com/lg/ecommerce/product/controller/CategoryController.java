@@ -3,6 +3,7 @@ package com.lg.ecommerce.product.controller;
 import com.lg.ecommerce.product.dto.request.CategoryRequest;
 import com.lg.ecommerce.product.dto.response.CategoryResponse;
 import com.lg.ecommerce.product.service.CategoryService;
+import com.lg.ecommerce.product.cache.PublicCatalogCache;
 import com.lg.ecommerce.product.exception.InvalidQueryException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.*;
@@ -29,7 +30,8 @@ import java.util.List;
 public class CategoryController {
     private final CategoryService service;
 
-    public CategoryController(CategoryService service) { this.service = service; }
+    private final PublicCatalogCache cache;
+    public CategoryController(CategoryService service, PublicCatalogCache cache) { this.service = service; this.cache = cache; }
 
     @PostMapping
     @Operation(summary="Create category (ADMIN)", security=@SecurityRequirement(name="bearerAuth"))
@@ -42,7 +44,7 @@ public class CategoryController {
     @GetMapping
     @Operation(summary="List active categories (public)")
     @ApiResponse(responseCode="200", description="Active categories")
-    public List<CategoryResponse> list() { return service.list(); }
+    public List<CategoryResponse> list() { return cache.categories(); }
 
     @GetMapping("/admin")
     @Operation(summary="List active and inactive categories (ADMIN)", security=@SecurityRequirement(name="bearerAuth"))
@@ -52,7 +54,7 @@ public class CategoryController {
     @GetMapping("/{id}")
     @Operation(summary="Retrieve active category (public)")
     @ApiResponse(responseCode="200", description="Category found")
-    public CategoryResponse get(@PathVariable Long id) { return service.get(positive(id)); }
+    public CategoryResponse get(@PathVariable Long id) { return cache.category(positive(id)); }
 
     @PutMapping("/{id}")
     @Operation(summary="Update category (ADMIN)", security=@SecurityRequirement(name="bearerAuth"))

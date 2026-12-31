@@ -3,6 +3,7 @@ package com.lg.ecommerce.product.controller;
 import com.lg.ecommerce.product.dto.request.*;
 import com.lg.ecommerce.product.dto.response.*;
 import com.lg.ecommerce.product.service.ProductService;
+import com.lg.ecommerce.product.cache.PublicCatalogCache;
 import com.lg.ecommerce.product.exception.InvalidQueryException;
 import io.swagger.v3.oas.annotations.*;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -32,7 +33,8 @@ import java.net.URI;
 public class ProductController {
     private final ProductService service;
 
-    public ProductController(ProductService service) { this.service = service; }
+    private final PublicCatalogCache cache;
+    public ProductController(ProductService service, PublicCatalogCache cache) { this.service = service; this.cache = cache; }
 
     @GetMapping("/test")
     @Operation(summary="Authenticated service verification", security=@SecurityRequirement(name="bearerAuth"))
@@ -63,7 +65,7 @@ public class ProductController {
     @Parameter(name="sortDir", in=ParameterIn.QUERY, schema=@Schema(allowableValues={"asc","desc"}, defaultValue="desc"))
 })
     public PageResponse<ProductResponse> list(@Parameter(hidden=true) @RequestParam MultiValueMap<String,String> params) {
-        return service.list(ProductQuery.parse(params));
+        return cache.catalog(ProductQuery.parse(params));
     }
 
     @GetMapping("/search")
@@ -82,7 +84,7 @@ public class ProductController {
     @Parameter(name="sortDir", in=ParameterIn.QUERY, schema=@Schema(allowableValues={"asc","desc"}, defaultValue="desc"))
 })
     public PageResponse<ProductResponse> search(@Parameter(hidden=true) @RequestParam MultiValueMap<String,String> params) {
-        return service.list(ProductQuery.parse(params));
+        return cache.catalog(ProductQuery.parse(params));
     }
 
     @GetMapping("/my-products")
@@ -126,8 +128,10 @@ public class ProductController {
     @GetMapping("/{id}")
     @Operation(summary="Retrieve active product (public)")
     @ApiResponse(responseCode="200", description="Product found")
-    public ProductResponse get(@PathVariable Long id) {
-        return service.get(positive(id));
+    public ProductResponse get(@PathVariable Long id, @RequestHeader(name = "Cache-Control", required = false) String cacheControl) {
+        boolean authoritative = cacheControl != null && java.util.Arrays.stream(cacheControl.split(","))
+                .map(String::strip).anyMatch(value -> value.equalsIgnoreCase("no-cache") || value.equalsIgnoreCase("no-store"));
+        return cache.product(positive(id), authoritative);
     }
 
     @PutMapping("/{id}")

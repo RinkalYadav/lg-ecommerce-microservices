@@ -62,6 +62,7 @@ abstract class CartTestSupport {
                         send(e,status,status==200?a:"{}");return;
                     }
                     if(path.matches("/api/products/[0-9]+")&&method.equals("GET")){
+                        if (!"no-cache".equals(e.getRequestHeaders().getFirst("Cache-Control"))) {send(e,400,"{}");return;}
                         delay("product");long id=Long.parseLong(path.substring(path.lastIndexOf('/')+1));
                         int status=PRODUCT_STATUS.get();if(HIDDEN.contains(id)||id==999)status=404;
                         if(status!=200){send(e,status,"{}");return;}

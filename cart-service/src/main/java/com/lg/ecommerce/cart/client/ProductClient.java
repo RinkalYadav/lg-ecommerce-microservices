@@ -15,7 +15,7 @@ public class ProductClient {
     public ProductClient(@LoadBalanced RestClient.Builder builder,DownstreamErrors errors){client=builder.clone().baseUrl("http://product-service").build();this.errors=errors;}
     public Optional<ProductDetails> lookup(long id){
         ProductDetails p;
-        try{p=client.get().uri("/api/products/{id}",id).retrieve().body(ProductDetails.class);}
+        try{p=client.get().uri("/api/products/{id}",id).header("Cache-Control","no-cache").retrieve().body(ProductDetails.class);}
         catch(RestClientResponseException e){if(e.getStatusCode().value()==404)return Optional.empty();throw errors.unavailable("Product");}
         catch(RestClientException|IllegalStateException e){throw errors.unavailable("Product");}
         if(p==null||p.id()==null||p.id()!=id||p.status()==null||!Set.of("ACTIVE","INACTIVE","DELETED").contains(p.status()))throw errors.unavailable("Product");

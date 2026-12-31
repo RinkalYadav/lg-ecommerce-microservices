@@ -13,6 +13,7 @@ import com.lg.ecommerce.product.specification.ProductSpecifications;
 import com.lg.ecommerce.product.specification.ProductSpecifications.Visibility;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import com.lg.ecommerce.product.cache.CatalogRevision;
 import org.springframework.transaction.annotation.Transactional;
 import java.net.URI;
 
@@ -20,10 +21,12 @@ import java.net.URI;
 @Transactional(readOnly = true)
 public class ProductServiceImpl implements ProductService {
     private final ProductRepository products;
+    private final CatalogRevision revision;
     private final CategoryRepository categories;
 
-    public ProductServiceImpl(ProductRepository products, CategoryRepository categories) {
+    public ProductServiceImpl(ProductRepository products, CategoryRepository categories, CatalogRevision revision) {
         this.products = products;
+        this.revision = revision;
         this.categories = categories;
     }
 
@@ -35,7 +38,9 @@ public class ProductServiceImpl implements ProductService {
         String sku = Product.normalizeSku(r.sku());
         if (products.existsBySellerIdAndSku(seller, sku)) throw new DuplicateSkuException();
         Product product = new Product(seller, r.name(), r.description(), sku, r.brand(), r.price(), category, r.imageUrl());
-        return CatalogMapper.product(products.saveAndFlush(product));
+        ProductResponse result = CatalogMapper.product(products.saveAndFlush(product));
+        revision.changed();
+        return result;
     }
 
     @Override @Transactional @PreAuthorize("hasRole('SELLER')")
@@ -48,7 +53,9 @@ public class ProductServiceImpl implements ProductService {
         String sku = Product.normalizeSku(r.sku());
         if (products.existsBySellerIdAndSkuAndIdNot(product.getSellerId(), sku, id)) throw new DuplicateSkuException();
         product.update(r.name(), r.description(), sku, r.brand(), r.price(), category, r.imageUrl());
-        return CatalogMapper.product(products.saveAndFlush(product));
+        ProductResponse result = CatalogMapper.product(products.saveAndFlush(product));
+        revision.changed();
+        return result;
     }
 
     @Override @Transactional @PreAuthorize("hasAnyRole('SELLER','ADMIN')")
@@ -59,7 +66,9 @@ public class ProductServiceImpl implements ProductService {
         if (status != ProductStatus.ACTIVE && status != ProductStatus.INACTIVE) throw new InvalidProductStatusException();
         if (status == ProductStatus.ACTIVE) activeCategory(product.getCategory().getId());
         product.changeStatus(status);
-        return CatalogMapper.product(products.saveAndFlush(product));
+        ProductResponse result = CatalogMapper.product(products.saveAndFlush(product));
+        revision.changed();
+        return result;
     }
 
     @Override @Transactional @PreAuthorize("hasAnyRole('SELLER','ADMIN')")
@@ -69,6 +78,7 @@ public class ProductServiceImpl implements ProductService {
         requireNotDeleted(product);
         product.changeStatus(ProductStatus.DELETED);
         products.saveAndFlush(product);
+        revision.changed();
     }
 
     @Override
