@@ -87,3 +87,7 @@ lg-ecommerce-microservices/
 
 LG-101 establishes the initial repository structure, Maven configuration,
 Java 17 configuration, Git workflow and project documentation.
+## Sprint 10 — Redis catalog caching
+- [Redis installation and CLI](infrastructure/redis/README.md)
+- [Architecture, consistency, metrics and cache design](docs/sprint10/REDIS_DESIGN.md)
+- Local smoke and benchmark scripts: infrastructure/redis/sprint10/.

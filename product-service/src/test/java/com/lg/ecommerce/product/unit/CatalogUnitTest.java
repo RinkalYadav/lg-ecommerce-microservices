@@ -28,8 +28,8 @@ class CatalogUnitTest {
     @BeforeEach void setup() {
         products=mock(ProductRepository.class);
         categories=mock(CategoryRepository.class);
-        service=new ProductServiceImpl(products,categories);
-        categoryService=new CategoryServiceImpl(categories,products);
+        service=new ProductServiceImpl(products,categories,mock(com.lg.ecommerce.product.cache.CatalogRevision.class));
+        categoryService=new CategoryServiceImpl(categories,products,mock(com.lg.ecommerce.product.cache.CatalogRevision.class));
         category=new Category(" Electronics ", "description");
         login(2L,"SELLER");
     }

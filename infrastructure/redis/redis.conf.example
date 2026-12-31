@@ -1,0 +1,11 @@
+# Dedicated local Windows/WSL development cache only.
+bind 127.0.0.1 ::1
+port 6379
+protected-mode yes
+maxmemory 128mb
+maxmemory-policy allkeys-lru
+# Disposable catalog cache: MySQL is authoritative.
+save ""
+appendonly no
+# Optional: configure requirepass privately in the actual /etc/redis/redis.conf.
+# Never put credentials in this example or Git. Local plain TCP is not production TLS.

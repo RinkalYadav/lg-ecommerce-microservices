@@ -16,7 +16,7 @@ public class ProductClient {
     public Optional<ProductDetails> lookup(long id){
         ProductDetails p;
         long start=System.nanoTime();
-        try{p=client.get().uri("/api/products/{id}",id).retrieve().body(ProductDetails.class);}
+        try{p=client.get().uri("/api/products/{id}",id).header("Cache-Control","no-cache").retrieve().body(ProductDetails.class);}
         catch(RestClientResponseException e){if(e.getStatusCode().value()==404)return Optional.empty();throw errors.unavailable("Product");}
         catch(RestClientException|IllegalStateException e){throw errors.unavailable("Product");}
         finally{errors.timed("product","lookup",start);}
